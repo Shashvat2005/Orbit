@@ -491,6 +491,31 @@ fn paired_nodes_authorize_stream_revoke_restart_and_isolate_peers() {
         14
     );
 
+    // An independently authenticated client cancels after the first bounded frame.
+    let consumer = orbit_core::Engine::open_profile(&lab.home, Some("b"), true).expect("client");
+    let mut session = consumer
+        .remote(&a_fp, a_addr.parse().expect("loopback"), false)
+        .expect("session");
+    let count = std::cell::Cell::new(0);
+    let cancelled = session.download(
+        share.parse().expect("share"),
+        "generated-1m.bin".into(),
+        destination.parse().expect("dest"),
+        Path::new("cancelled.bin"),
+        || {
+            count.set(count.get() + 1);
+            count.get() == 2
+        },
+    );
+    assert!(matches!(cancelled, Err(orbit_core::Error::Cancelled)));
+    drop(session);
+    assert!(!slot(&lab.home, "b").join("cancelled.bin").exists());
+    assert_eq!(
+        std::fs::read_dir(lab.home.join(".orbit-dev/profiles/b/staging"))
+            .expect("staging")
+            .count(),
+        0
+    );
     let mut watch = Watch::start(&lab, "b", &a_fp, &a_addr);
     let _ = watch.ping();
     lab.run("a", &["peers", "revoke", &b_fp]);
@@ -543,6 +568,8 @@ fn three_nodes_keep_grants_and_trust_independent_and_recover_after_disconnect() 
     let addr = a.address();
     let (a_fp, b_fp) = pair(&lab, "a", "b", &addr);
     let (_, c_fp) = pair(&lab, "a", "c", &addr);
+    // A valid fingerprint at the wrong endpoint must fail TLS without dispatch.
+    assert!(remote_fail(&lab, "b", &a_fp, &c.address(), &["ping"])["error"].is_object());
     let b_peers = lab.run("b", &["peers", "list"]);
     assert!(
         !b_peers

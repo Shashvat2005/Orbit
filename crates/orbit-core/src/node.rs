@@ -116,7 +116,8 @@ impl Engine {
                         }
                         tcp.set_nonblocking(false)?;
                         let guard = tcp.try_clone()?;
-                        let worker = self.worker()?;
+                        // Temporary catalog contention must not end unrelated sessions.
+                        let Ok(worker) = self.worker() else { continue };
                         let key = key.clone();
                         let job = thread::Builder::new().name("orbit-session".into()).spawn(
                             move || {

@@ -411,4 +411,24 @@ mod tests {
         assert!(b.peers()?.is_empty());
         Ok(())
     }
+
+    #[test]
+    fn lost_identity_row_never_attaches_old_authority_to_new_keys() -> Test {
+        let (_home, a, b) = lab()?;
+        let offer = a.invite(120)?;
+        let id = offer.id;
+        let response = b.accept(offer)?;
+        let fp = response.fingerprint.clone();
+        a.approve_response(id, &fp, response)?;
+        a.complete(id, &b.signing_key()?.cert[0], true)?;
+        a.conn.execute("DELETE FROM identity", [])?;
+        assert!(matches!(a.device_info(), Err(Error::Credential)));
+        assert!(matches!(
+            a.initialize_identity(false),
+            Err(Error::Credential)
+        ));
+        a.initialize_identity(true)?;
+        assert!(a.peers()?.is_empty());
+        Ok(())
+    }
 }

@@ -353,7 +353,10 @@ impl Engine {
         if fs::binding(&dir)? != local || marker(&dir)? != id {
             return Err(Error::Unavailable);
         }
-        fs::child(&dir, "files")
+        fs::child(&dir, "files").map_err(|e| match e {
+            Error::Missing => Error::Unavailable,
+            error => error,
+        })
     }
 
     pub fn shares(&self) -> Result<Vec<SharedRoot>> {

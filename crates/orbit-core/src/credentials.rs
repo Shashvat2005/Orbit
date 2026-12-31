@@ -14,10 +14,6 @@ pub(crate) trait CredentialStore {
     fn load(&self, id: Uuid) -> Result<Zeroizing<Vec<u8>>>;
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) struct Keychain;
-
-#[cfg(not(target_os = "macos"))]
 pub(crate) struct Keychain;
 
 fn valid_key(key: &[u8]) -> bool {

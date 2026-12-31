@@ -19,3 +19,5 @@ Phase 0 and the Phase 1 sandbox foundation are complete on Apple Silicon macOS. 
 2.3 · Provider checks pairing epoch and grant revisions. Remote shares, browse, stat and 64 MiB bounded verified downloads work. Three opt-in CLI integration scenarios passed with separate processes, including active-session and persistent revocation, interrupted pairing, re-pairing without grants, provider termination, restart and three-peer isolation.
 
 2.4 · Direct private IPv4 requires --lan. Optional mDNS advertisement and one-shot discovery are restricted to a selected interface. Four pure filtering and validation tests passed. No multicast or LAN traffic was exercised. Manual dialing remains independent.
+
+2.5 · Identity initialization now refuses orphaned trust or pending records. Remote cancellation, certificate mismatch and private-address policy tests added. Strict checks and release build passed. 35 default tests and 5 opt-in tests passed, with the network suite repeated three times and no residual Orbit processes. Release benchmarks recorded using generated files and private temporary homes.

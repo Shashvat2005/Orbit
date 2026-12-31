@@ -69,6 +69,16 @@ impl Engine {
         Ok(Arc::new(certified))
     }
 
+    fn require_unpaired_catalog(&self) -> Result<()> {
+        let orphaned:bool=self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM peers) OR EXISTS(SELECT 1 FROM grants) OR EXISTS(SELECT 1 FROM invitations)",
+            [],|r|r.get(0))?;
+        if orphaned {
+            return Err(Error::Credential);
+        }
+        Ok(())
+    }
+
     pub fn device_info(&self) -> Result<DeviceInfo> {
         let (label, initialized): (String, bool) = self.conn.query_row(
             "SELECT label,EXISTS(SELECT 1 FROM identity) FROM device WHERE singleton=1",
@@ -78,6 +88,7 @@ impl Engine {
         let fingerprint = if initialized {
             Some(fingerprint(&self.signing_key()?.cert[0]))
         } else {
+            self.require_unpaired_catalog()?;
             None
         };
         Ok(DeviceInfo {
@@ -97,6 +108,9 @@ impl Engine {
             return self.device_info();
         }
         let _exclusive = self.exclusive()?;
+        if !reset {
+            self.require_unpaired_catalog()?;
+        }
         let pair = rcgen::generate_simple_self_signed(vec!["orbit.invalid".to_owned()])
             .map_err(|_| Error::Credential)?;
         let cert = pair.cert.der().to_vec();
@@ -106,8 +120,11 @@ impl Engine {
         // the previous credential or aliases its trust. No key material enters SQLite.
         self.store().insert(account, &secret)?;
         let tx = self.writer()?;
+        if !reset {
+            self.require_unpaired_catalog()?;
+        }
         if reset {
-            tx.execute_batch("DELETE FROM invitations; DELETE FROM peers; DELETE FROM identity;")?;
+            tx.execute_batch("DELETE FROM invitations; DELETE FROM grants; DELETE FROM peers; DELETE FROM identity;")?;
             tx.execute(
                 "UPDATE device SET id=? WHERE singleton=1",
                 [DeviceId::generate().to_string()],
@@ -129,8 +146,10 @@ impl Engine {
 
     pub fn rename_device(&self, label: &str) -> Result<DeviceInfo> {
         check_label(label)?;
-        self.conn
-            .execute("UPDATE device SET label=? WHERE singleton=1", [label])?;
-        self.device_info()
+        let tx = self.writer()?;
+        tx.execute("UPDATE device SET label=? WHERE singleton=1", [label])?;
+        let info = self.device_info()?;
+        tx.commit()?;
+        Ok(info)
     }
 }

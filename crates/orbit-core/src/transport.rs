@@ -174,3 +174,19 @@ impl Engine {
         self.complete(id, &cert, false)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_endpoints_require_opt_in_and_public_binds_are_always_denied() {
+        let private = SocketAddr::from(([192, 168, 1, 12], 4200));
+        assert!(address(private, false).is_err());
+        assert!(address(private, true).is_ok());
+        for ip in [[0, 0, 0, 0], [8, 8, 8, 8], [224, 0, 0, 251]] {
+            assert!(address(SocketAddr::from((ip, 1)), true).is_err());
+        }
+        assert!(address(SocketAddr::from(([127, 0, 0, 1], 0)), false).is_ok());
+    }
+}

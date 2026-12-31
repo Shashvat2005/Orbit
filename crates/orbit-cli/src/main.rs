@@ -193,6 +193,7 @@ fn run(cli: Cli) -> Result<(), Error> {
         } => control::permissions(&engine, action, json),
         Command::Doctor => {
             engine.check_catalog()?;
+            engine.device_info()?;
             let volumes = engine.volumes()?;
             let issues = volumes
                 .iter()
