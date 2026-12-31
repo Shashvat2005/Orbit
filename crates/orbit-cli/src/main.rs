@@ -16,6 +16,12 @@ struct Cli {
     /// Print machine-readable JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// Use an isolated named profile instead of the original local catalog.
+    #[arg(long, global = true)]
+    profile: Option<String>,
+    /// Disposable file credentials only in named profiles under a temporary HOME.
+    #[arg(long, global = true)]
+    test_store: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -70,6 +76,21 @@ enum Command {
 #[derive(Subcommand)]
 enum DeviceCommand {
     Info,
+    /// Create an identity. Explicit --keychain or global --test-store required.
+    Init {
+        #[arg(long)]
+        keychain: bool,
+    },
+    /// Replace this identity and clear all peer trust and grants.
+    Reset {
+        #[arg(long)]
+        keychain: bool,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    Rename {
+        label: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -155,7 +176,10 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<(), Error> {
     let json = cli.json;
     let home = std::env::home_dir().ok_or(Error::Unavailable)?;
-    let mut engine = Engine::open(&home)?;
+    let mut engine = Engine::open_profile(&home, cli.profile.as_deref(), cli.test_store)?;
+    if !json && let Some(profile) = &cli.profile {
+        eprintln!("Profile {profile}");
+    }
     let device_id = engine.device_id()?;
     match cli.command {
         Command::Doctor => {
@@ -178,17 +202,28 @@ fn run(cli: Cli) -> Result<(), Error> {
                 || format!("Catalog and {} sandbox volumes checked", volumes.len()),
             )
         }
-        Command::Device {
-            command: DeviceCommand::Info,
-        } => output(
-            &CheckOutput {
-                ok: true,
-                device_id,
-                schema_version: engine.schema_version(),
-            },
-            json,
-            || format!("Device {} (schema {})", device_id, engine.schema_version()),
-        ),
+        Command::Device { command } => {
+            let reset = matches!(command, DeviceCommand::Reset { .. });
+            let info = match command {
+                DeviceCommand::Info => engine.device_info()?,
+                DeviceCommand::Rename { label } => engine.rename_device(&label)?,
+                DeviceCommand::Init { keychain } | DeviceCommand::Reset { keychain, .. } => {
+                    if keychain == cli.test_store {
+                        return Err(Error::Credential);
+                    }
+                    engine.initialize_identity(reset)?
+                }
+            };
+            output(&info, json, || {
+                format!(
+                    "{}  {}  (schema {})\nFingerprint {}",
+                    safe(&info.label),
+                    info.device_id,
+                    info.schema_version,
+                    info.fingerprint.as_deref().unwrap_or("uninitialized")
+                )
+            })
+        }
         Command::Volumes {
             command: VolumesCommand::List,
         } => {
@@ -459,6 +494,8 @@ fn error_exit_code(error: &Error) -> u8 {
             6
         }
         Error::Unsupported => 7,
+        Error::Network | Error::Protocol => 10,
+        Error::Credential | Error::Invitation => 11,
         Error::Cancelled => 130,
         Error::Verification | Error::Changed => 8,
         Error::Published => 9,
@@ -468,6 +505,10 @@ fn error_exit_code(error: &Error) -> u8 {
 fn report_error(error: &Error, json: bool) {
     let code = match error {
         Error::Unsupported => "unsupported",
+        Error::Network => "network",
+        Error::Credential => "credential",
+        Error::Invitation => "invitation",
+        Error::Protocol => "protocol",
         Error::InvalidId => "invalid_id",
         Error::InvalidPath => "invalid_path",
         Error::InvalidSlot => "invalid_slot",

@@ -93,6 +93,14 @@ pub struct FileMetadata {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("identity missing, inaccessible or mismatched, check the profile and credential store")]
+    Credential,
+    #[error("peer unreachable or TLS authentication failed")]
+    Network,
+    #[error("incompatible or invalid protocol message")]
+    Protocol,
+    #[error("invitation invalid, expired, cancelled or already used")]
+    Invitation,
     #[error("operation is unavailable on this platform")]
     Unsupported,
     #[error("invalid identifier")]

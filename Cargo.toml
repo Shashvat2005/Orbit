@@ -9,6 +9,9 @@ rust-version = "1.89"
 publish = false
 
 [workspace.dependencies]
+security-framework = "3.7"
+core-foundation = "0.10"
+zeroize = "1.9"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 blake3 = "1.8"

@@ -9,3 +9,7 @@ Phase 0 and the Phase 1 sandbox foundation are complete on Apple Silicon macOS. 
 - Release medians for 1k / 10k entries, first 100 in 0.523 / 0.474 ms, full traversal in 1.868 / 19.218 ms. Metadata 0.133 ms, warm engine open 0.303 ms, CLI status 5.582 ms. Cached 16 MiB BLAKE3 read 1,640.1 MiB/s, verified copy 421.8 MiB/s, harness maximum RSS 4,866,048 bytes. [Method and commands](docs/TESTING.md).
 - No real mount registration, physical unplug, exFAT write, platform port, production networking or persistent transfer queue. The TLS probe uses two test engines, ephemeral credentials and a fixed read grant. No service installed. See [security](docs/SECURITY.md) for trust assumptions and recovery.
 - Next, specify the trust record, revocation and recovery rules. Test OS-protected credentials and deny-by-default per-device grants before exposing any LAN adapter. Evaluate restricted iroh settings against the [network ADR](docs/decisions/002-connectivity.md). No manual hardware test is required yet.
+
+## Phase 2 in progress
+
+2.1 · Baseline b26e378 tagged phase-1 after rerunning all 26 tests. Implemented named profiles, explicit Keychain and disposable credential adapters, identity consistency checks and schema v2. A populated v1 catalog retained its device, volume, share and readable file. Identity substitution, missing credential, permission, reset and all 13 storage tests passed. No personal Keychain access. Next implement pairing and per-device grant enforcement.

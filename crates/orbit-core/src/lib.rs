@@ -21,3 +21,10 @@ pub use registry::Engine;
 mod copy;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use copy::{CopyPhase, CopyProgress, Receipt};
+
+#[cfg(unix)]
+mod credentials;
+#[cfg(unix)]
+mod identity;
+#[cfg(unix)]
+pub use identity::DeviceInfo;

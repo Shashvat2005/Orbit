@@ -159,7 +159,10 @@ fn private_dir(parent: &File, name: &str) -> Result<File> {
 
 /// A single local catalog. The only accessible data roots are generated sandbox slots.
 pub struct Engine {
-    conn: Connection,
+    pub(crate) conn: Connection,
+    pub(crate) state: File,
+
+    pub(crate) test_store: bool,
     slots: File,
     pub(crate) staging: File,
 }
@@ -167,15 +170,35 @@ pub struct Engine {
 impl Engine {
     /// The trusted host supplies its home directory, or a private temporary home in tests.
     pub fn open(home: &Path) -> Result<Self> {
+        Self::open_profile(home, None, false)
+    }
+
+    pub fn open_profile(home: &Path, profile: Option<&str>, test_store: bool) -> Result<Self> {
         let home = home.canonicalize()?;
+        if test_store {
+            let temp = std::env::temp_dir().canonicalize()?;
+            if profile.is_none()
+                || home == temp
+                || !home.starts_with(&temp)
+                || home.metadata()?.mode() & 0o022 != 0
+            {
+                return Err(Error::Credential);
+            }
+        }
         let base = File::open(&home)?;
         #[cfg(target_os = "macos")]
         if base.metadata()?.dev() != std::fs::metadata("/private/var")?.dev() {
             return Err(Error::Denied);
         }
-        let state = private_dir(&base, ".orbit-dev")?;
+        let mut state = private_dir(&base, ".orbit-dev")?;
+        let mut path = home.join(".orbit-dev");
+        if let Some(name) = profile {
+            valid(name)?;
+            state = private_dir(&private_dir(&state, "profiles")?, name)?;
+            path = path.join("profiles").join(name);
+        }
         let slots = private_dir(&state, "slots")?;
-        let database = home.join(".orbit-dev/catalog.sqlite3");
+        let database = path.join("catalog.sqlite3");
         for name in [
             "catalog.sqlite3",
             "catalog.sqlite3-journal",
@@ -197,10 +220,12 @@ impl Engine {
             conn,
             slots,
             staging: private_dir(&state, "staging")?,
+            state,
+            test_store,
         })
     }
 
-    // Hold only across bounded registration or final publication. Never hold during streaming.
+    // Hold only across bounded mutations or final publication. Never hold during streaming.
     pub(crate) fn writer(&self) -> Result<Transaction<'_>> {
         Ok(Transaction::new_unchecked(
             &self.conn,
