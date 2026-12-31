@@ -163,6 +163,7 @@ pub struct Engine {
     pub(crate) state: File,
 
     pub(crate) test_store: bool,
+    database: std::path::PathBuf,
     slots: File,
     pub(crate) staging: File,
 }
@@ -222,6 +223,18 @@ impl Engine {
             staging: private_dir(&state, "staging")?,
             state,
             test_store,
+            database,
+        })
+    }
+
+    pub(crate) fn worker(&self) -> Result<Self> {
+        Ok(Self {
+            conn: db::open(&self.database)?,
+            state: self.state.try_clone()?,
+            database: self.database.clone(),
+            test_store: self.test_store,
+            slots: self.slots.try_clone()?,
+            staging: self.staging.try_clone()?,
         })
     }
 

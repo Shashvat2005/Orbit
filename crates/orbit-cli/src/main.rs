@@ -1,3 +1,4 @@
+mod control;
 use clap::{Parser, Subcommand};
 use orbit_core::{
     Access, Engine, Error, ShareId, SharedRoot, VolumeAttachment, VolumeId,
@@ -28,6 +29,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Control(control::Commands),
     /// Check the local catalog, device and sandbox state.
     Doctor,
     /// Show the local device identity.
@@ -114,6 +117,8 @@ enum SandboxCommand {
 
 #[derive(Subcommand)]
 enum SharesCommand {
+    #[command(flatten)]
+    Permissions(control::GrantCommand),
     Add {
         volume_id: String,
         #[arg(long, help = "Grant read-write access (default is read-only)")]
@@ -182,6 +187,10 @@ fn run(cli: Cli) -> Result<(), Error> {
     }
     let device_id = engine.device_id()?;
     match cli.command {
+        Command::Control(commands) => control::run(&engine, commands, json),
+        Command::Shares {
+            command: SharesCommand::Permissions(action),
+        } => control::permissions(&engine, action, json),
         Command::Doctor => {
             engine.check_catalog()?;
             let volumes = engine.volumes()?;

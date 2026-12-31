@@ -90,13 +90,13 @@ impl Engine {
 
     /// Explicit initialization only. A reset intentionally severs every remote relationship.
     pub fn initialize_identity(&self, reset: bool) -> Result<DeviceInfo> {
-        let _exclusive = self.exclusive()?;
         let exists: bool =
             self.conn
                 .query_row("SELECT EXISTS(SELECT 1 FROM identity)", [], |r| r.get(0))?;
         if !reset && exists {
             return self.device_info();
         }
+        let _exclusive = self.exclusive()?;
         let pair = rcgen::generate_simple_self_signed(vec!["orbit.invalid".to_owned()])
             .map_err(|_| Error::Credential)?;
         let cert = pair.cert.der().to_vec();

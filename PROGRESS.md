@@ -13,3 +13,5 @@ Phase 0 and the Phase 1 sandbox foundation are complete on Apple Silicon macOS. 
 ## Phase 2 in progress
 
 2.1 · Baseline b26e378 tagged phase-1 after rerunning all 26 tests. Implemented named profiles, explicit Keychain and disposable credential adapters, identity consistency checks and schema v2. A populated v1 catalog retained its device, volume, share and readable file. Identity substitution, missing credential, permission, reset and all 13 storage tests passed. No personal Keychain access. Next implement pairing and per-device grant enforcement.
+
+2.2 · Direct TLS 1.3, foreground listener, public invitation/reply cards, bilateral full-fingerprint approval and per-device grant commands. Two separate loopback processes paired and pinged in both directions. Trust lifecycle, framing and acknowledgement-retry tests passed. Remote file operations and discovery follow.

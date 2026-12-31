@@ -9,6 +9,7 @@ rust-version = "1.89"
 publish = false
 
 [workspace.dependencies]
+base64 = "0.22"
 security-framework = "3.7"
 core-foundation = "0.10"
 zeroize = "1.9"

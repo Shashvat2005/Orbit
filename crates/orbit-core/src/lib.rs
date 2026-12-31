@@ -28,3 +28,16 @@ mod credentials;
 mod identity;
 #[cfg(unix)]
 pub use identity::DeviceInfo;
+
+#[cfg(unix)]
+mod trust;
+#[cfg(unix)]
+pub use trust::{Card, Peer, Pending, Permission};
+#[cfg(unix)]
+mod node;
+#[cfg(unix)]
+mod transport;
+#[cfg(unix)]
+mod wire;
+#[cfg(unix)]
+pub use node::{NodeStatus, Remote};
