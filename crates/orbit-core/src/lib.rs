@@ -1,0 +1,23 @@
+//! Headless, local storage primitives. This crate has no networking or UI runtime.
+mod domain;
+pub mod mounts;
+pub use domain::*;
+
+#[cfg(unix)]
+mod browse;
+#[cfg(unix)]
+mod db;
+#[cfg(unix)]
+mod fs;
+#[cfg(unix)]
+mod registry;
+
+#[cfg(unix)]
+pub use browse::{Directory, Entry, EntryDetails, MAX_PAGE, Page};
+#[cfg(unix)]
+pub use registry::Engine;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod copy;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use copy::{CopyPhase, CopyProgress, Receipt};

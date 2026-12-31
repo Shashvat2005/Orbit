@@ -1,0 +1,12 @@
+/target/
+/.local/
+.orbit/
+.orbit-dev/
+*.sqlite*
+*.db
+*.db-*
+*.pem
+*.key
+.env
+.env.*
+.DS_Store
