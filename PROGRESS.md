@@ -17,3 +17,5 @@ Phase 0 and the Phase 1 sandbox foundation are complete on Apple Silicon macOS. 
 2.2 · Direct TLS 1.3, foreground listener, public invitation/reply cards, bilateral full-fingerprint approval and per-device grant commands. Two separate loopback processes paired and pinged in both directions. Trust lifecycle, framing and acknowledgement-retry tests passed. Remote file operations and discovery follow.
 
 2.3 · Provider checks pairing epoch and grant revisions. Remote shares, browse, stat and 64 MiB bounded verified downloads work. Three opt-in CLI integration scenarios passed with separate processes, including active-session and persistent revocation, interrupted pairing, re-pairing without grants, provider termination, restart and three-peer isolation.
+
+2.4 · Direct private IPv4 requires --lan. Optional mDNS advertisement and one-shot discovery are restricted to a selected interface. Four pure filtering and validation tests passed. No multicast or LAN traffic was exercised. Manual dialing remains independent.

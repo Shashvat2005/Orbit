@@ -9,6 +9,7 @@ rust-version = "1.89"
 publish = false
 
 [workspace.dependencies]
+mdns-sd = { version = "0.23", default-features = false }
 base64 = "0.22"
 security-framework = "3.7"
 core-foundation = "0.10"

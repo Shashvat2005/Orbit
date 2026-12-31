@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+mdns-sd.workspace = true
 base64.workspace = true
 rcgen.workspace = true
 rustls.workspace = true

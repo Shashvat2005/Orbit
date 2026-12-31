@@ -41,5 +41,6 @@ mod transport;
 mod wire;
 #[cfg(unix)]
 pub use node::{NodeStatus, Remote};
+pub mod discovery;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod remote;

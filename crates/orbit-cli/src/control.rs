@@ -40,12 +40,22 @@ pub enum Commands {
 
 #[derive(Subcommand)]
 pub enum Node {
+    /// Send mDNS queries on the selected local private IPv4 interface.
+    Discover {
+        #[arg(long)]
+        interface: std::net::Ipv4Addr,
+        #[arg(long, default_value_t = 3)]
+        seconds: u8,
+    },
     /// Run until Ctrl-C or node stop. Private IPv4 requires --lan and an explicit --bind.
     Start {
         #[arg(long, default_value = "127.0.0.1:0")]
         bind: SocketAddr,
         #[arg(long)]
         lan: bool,
+        /// Explicitly advertise a random service name over mDNS.
+        #[arg(long, requires = "lan")]
+        advertise: bool,
     },
     Status,
     Stop,
@@ -176,7 +186,29 @@ pub fn permissions(engine: &Engine, action: GrantCommand, json: bool) -> Result<
 pub fn run(engine: &Engine, commands: Commands, json: bool) -> Result<()> {
     match commands {
         Commands::Node { action } => match action {
-            Node::Start { bind, lan } => {
+            Node::Discover { interface, seconds } => {
+                let addresses = orbit_core::discovery::discover(interface, seconds)?;
+                output(&addresses, json, || {
+                    if addresses.is_empty() {
+                        "No candidates".into()
+                    } else {
+                        addresses
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }
+                })
+            }
+            Node::Start {
+                bind,
+                lan,
+                advertise,
+            } => {
+                if advertise && !matches!(bind,SocketAddr::V4(a) if a.ip().is_private()) {
+                    return Err(Error::Denied);
+                }
+                let mut advertisement = None;
                 let stop = Arc::new(AtomicBool::new(false));
                 let handler = stop.clone();
                 ctrlc::set_handler(move || handler.store(true, Ordering::Relaxed))
@@ -185,8 +217,12 @@ pub fn run(engine: &Engine, commands: Commands, json: bool) -> Result<()> {
                     bind,
                     lan,
                     |addr| {
+                        if advertise {
+                            advertisement=orbit_core::discovery::Advertisement::start(addr).ok();
+                            if advertisement.is_none() && !json {eprintln!("Discovery unavailable. Use the listening address directly.")}
+                        }
                         output(
-                            &serde_json::json!({"running":true,"address":addr}),
+                            &serde_json::json!({"running":true,"address":addr,"advertising":advertisement.is_some()}),
                             json,
                             || format!("Listening on {addr}"),
                         )?;
