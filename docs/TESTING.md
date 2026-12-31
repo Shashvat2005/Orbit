@@ -5,14 +5,41 @@ Run from the checkout root with stable Rust, Clippy, rustfmt and a native compil
 ```sh
 source scripts/env.sh
 ./scripts/check.sh
-cargo test --locked -p orbit-core --test loopback -- --ignored
+cargo test --workspace --locked -- --ignored
+python3 scripts/bench_nodes.py
 cargo build --locked --release --example storage_bench
 /usr/bin/time -l target/release/examples/storage_bench
 ```
 
 The check script runs format verification, strict workspace Clippy over all targets, workspace tests and a release build. The separate opt-in TLS tests bind 127.0.0.1 on an ephemeral port and use independent temporary catalogs in one process. They neither install trust roots nor persist credentials. All filesystem fixtures are generated inside temporary homes. Only the macOS mount table is read outside these fixtures for native enumeration.
 
-## Verified on Apple M2 Pro, 16 GiB, macOS 27.0.1, Rust 1.101.0
+## Phase 2 · Apple M2 Pro, 16 GiB, macOS 27.0.1, Rust 1.101.0
+
+35 default tests and 5 opt-in tests passed. The five network tests ran three consecutive times with no residual Orbit processes detected. The original two TLS probes are joined by three integration tests using independent CLI processes, named disposable profiles and ephemeral loopback ports. The release [walkthrough](TWO-NODES.md) also passed.
+
+The tests cover populated v1 migration, credential loss and replacement, orphaned trust, interrupted pairing, expiry, rejection, replay, trust after restart, altered endpoints, an interrupted provider, three-party permissions, withdrawal on an open session, re-pairing with no grants, pagination, Unicode, traversal, missing storage, verified 1 MiB transfer, cancellation and destination conflicts. Discovery tests exercise pure filters and invalid inputs only.
+
+### Release loopback observations
+
+The Python 3 benchmark runs the release CLI in two temporary profiles. Client timings include process startup, catalog access, a fresh TCP and TLS connection, the request, response decoding and exit. They do not isolate handshake time. The script generates 11,000 empty entries plus 1, 16 and 64 MiB source files and disposable copies after checking for 2 GiB free. It never needs multicast.
+
+| Operation | Runs | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Listener start to ready | 12 | 20.832 ms | — |
+| First ping after restart | 5 | 66.963 ms | — |
+| Authenticated ping | 25 | 37.681 ms | 38.333 ms |
+| List grants | 25 | 37.426 ms | 37.801 ms |
+| Stat | 25 | 37.700 ms | 37.958 ms |
+| First 100 of 1,000 | 25 | 37.500 ms | 38.565 ms |
+| First 100 of 10,000 | 25 | 37.587 ms | 39.619 ms |
+| Four simultaneous ping processes, batch | 10 | 36.844 ms | — |
+| Verified download, 1 / 16 / 64 MiB | 3 each | 17.57 / 183.68 / 329.04 MiB/s | — |
+
+Idle server RSS was 9,440 KiB and CPU about 0.33% of one core over three seconds. A separate 64 MiB download sampled with ps ten times peaked at 11,728 KiB server and 11,120 KiB client RSS. Short samples can miss peaks. No network shaping, Wi-Fi, physical LAN or internet performance was measured.
+
+The storage harness rerun gave 0.275 ms open, 0.670 / 0.484 ms first pages and 1.839 / 19.337 ms full walks for 1k / 10k. Metadata took 0.130 ms. CLI status median was 5.048 ms over 21 runs. BLAKE3 read was 1,631.6 MiB/s and verified local copy 409.9 MiB/s. The 1k first page was slower and maximum RSS rose from 4,866,048 to 8,814,592 bytes. The 10k walk and copy were within 3% of the earlier run. Repeat under controlled conditions before attributing a regression or setting budgets.
+
+## Phase 1 baseline
 
 2027-01-01, 24 default tests and 2 explicit loopback tests passed. Three CLI process tests cover restart, JSON/errors, grants, copying and native listing. Two mount tests, 13 storage tests, five copy tests and one frame-size test cover bounded enumeration, permissions, Unicode, disappearing entries, registration races, rollback, identity, escape attempts, cancellation, corruption and publication. The release smoke test used a temporary HOME.
 
@@ -30,4 +57,6 @@ The benchmark process peaked at 4,866,048 bytes maximum resident set size accord
 
 Default fixtures use 11,000 empty entries and 64 MiB of file content. The harness checks available capacity first. Only explicitly passing `--large` adds 100,000 entries and requires 4 GiB free. That mode was not run.
 
-No physical test is needed for this checkpoint. Future validation needs explicit authorization for a disposable removable volume, hot-unplug and power-loss testing, exFAT conflict and durability tests, Windows reparse points, Linux/ARM builds, LAN failure conditions and real phone permission and suspension behavior.
+## Manual gates
+
+No manual action is needed for the loopback lab. Before relying on physical networking, authorize a disposable macOS Keychain profile, verify persistence across reboot, deny access and test explicit recovery. On two authorized private LAN hosts compare fingerprints independently, verify manual reconnection, then opt into discovery and test interface loss and permission denial. Never share personal drives in this build. Future validation also needs a disposable exFAT volume with permission, Windows reparse points, Linux/ARM builds and real phone permission and suspension tests.

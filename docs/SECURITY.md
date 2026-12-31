@@ -1,6 +1,6 @@
 # Security and recovery
 
-**Local development only.** Use generated data. There is no supported way to register a physical drive or an arbitrary path. On macOS the trusted home must be on the same filesystem as the system data directory. State and slot containers must be owned by the current user and private. Catalog files reject links. No runtime listener, external credential, login item, deletion command or automatic source cleanup exists.
+**Development profiles only.** Use generated data. There is no supported way to register a physical drive or an arbitrary path. On macOS the trusted home must be on the same filesystem as the system data directory. State and slot containers must be owned by the current user and private. Catalog files reject links. No listener starts implicitly. No login items, arbitrary deletion command or automatic source cleanup exist.
 
 ## Authority
 
@@ -9,10 +9,18 @@
 - Display names may be lossy. Listing JSON includes original name bytes. Write bits describe metadata only. Keep CLI listings and IDs private. Errors avoid file paths, keys and SQL details.
 - The sandbox assumes a trusted host, private home, OS and same-account processes. Device/inode checks help catch substitution. They cannot defend against a malicious local user with the same account, reused identities, same-device bind mounts, or every concurrent namespace or content change. Recheck grants before pages and publication. A page already in flight can finish. No Windows reparse-point containment is implemented. Do not expose the engine directly to untrusted requests.
 
+## Network boundaries
+
+- [Pairing](decisions/004-identity.md) requires a full independent certificate comparison. Labels are descriptive only. Do not publish cards, identifiers, endpoint histories or diagnostic output. The local control boundary trusts the current OS account. Explicit LAN operation is restricted to private IPv4. A private address alone does not imply a trustworthy network.
+- Requests are capped at 8 KiB, responses at 512 KiB and remote pages at 128 entries. Sessions have a 10-second operation deadline, 256 request slots and a 120-second lifetime checked between requests. Eight simultaneous sockets per listener and one in-flight operation per stream limit work. Slow clients can still temporarily exhaust slots. Production rate limits, audit history and OS service isolation remain open.
+- Only explicitly granted share IDs are visible. A writable grant cannot exceed the local grant. There are no remote writes. Files stream in frames up to 64 KiB with a 64 MiB file limit. Ctrl-C cancels before publication. On connection failure the client discards its own incomplete staging file. Completed content is verified against the authenticated sender, which can still supply dishonest data.
+- Revocation blocks new requests and invalidates existing sessions on their next request or chunk check. A response already being sent, queued bytes and copies already obtained cannot be recalled. Removing a share cascades all its peer grants. Loss of a transport never implies loss of trust.
+
 ## Recovery
 
 | Observation | Response |
 | --- | --- |
+| Missing or mismatched key | Check the profile and credential adapter. Never initialize over orphaned trust. Stop the listener first. An intentional `device reset --confirm` with the selected store replaces the local UUID and key and discards all peer trust, grants and invitations. Revoke the previous identity on other devices and pair afresh. |
 | Missing mount | Keep the registration and grant offline. Restore the original simulated directory to a valid slot. |
 | Duplicate or changed identity | Access fails closed. Isolate the clone. Investigate the original binding before explicitly registering again. |
 | Marker missing, malformed, over 4 KiB or unknown version | No automatic repair. Preserve evidence. Recover a known-good marker or use a fresh slot. |
@@ -21,4 +29,4 @@
 | Copy conflict, cancellation or mismatch | No replacement. Only the current operation's own unpublished scratch file is cleaned up. A hard crash can leave private staging data. Inspect before recovery. |
 | Exit 9 | A verified destination was published but directory sync failed. Inspect it before retrying. |
 
-The [exclusive rename](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stdio.h) is local to one filesystem. Verification rereads through the OS cache. This does not prove power-loss durability. There is no metadata-preserving move, persistent job queue, resume or automatic scratch reclamation. Future remote access requires authenticated devices, revocation, quotas, audit records, bounded requests and a platform-specific containment review.
+The [exclusive rename](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stdio.h) is local to one filesystem. Verification rereads through the OS cache. This does not prove power-loss durability. There is no metadata-preserving move, persistent job queue, resume or automatic scratch reclamation. Keychain and SQLite commits are separate. A failed initialization or reset can leave an unused credential. Old accounts are never silently overwritten or automatically deleted. Resolve unused items explicitly after confirming they are no longer needed. The test adapter stores 0600 plaintext in a private temporary profile. It never substitutes for Keychain. No hardware-bound key guarantee, cross-platform containment certification or real drive support exists.

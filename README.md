@@ -1,10 +1,12 @@
 # Orbit
 
-Orbit is a local-first personal storage network in development. This release is a **macOS storage development kit**. It reads the OS mount table and works with generated sandbox volumes. There is no background service or remote file access.
+Orbit is a local-first personal storage network in development. Phase 2 supports **paired, read-only access to generated sandbox storage** on macOS. A foreground node can serve authorized profiles on loopback or an explicitly selected private IPv4 address. No background service is installed.
+
+Start with the [two-node walkthrough](docs/TWO-NODES.md). It creates disposable profiles, pairs them, verifies a download, revokes trust and cleans up. No Keychain or LAN access is needed.
 
 ## Build and run
 
-Use an Apple Silicon Mac with Xcode command line tools, stable Rust and CMake for the test dependencies. This checkout also has a private, ignored Rust install. The environment script uses it when present and otherwise leaves the shell unchanged.
+Use an Apple Silicon Mac with Xcode command line tools, stable Rust and CMake for native dependencies. This checkout also has a private, ignored Rust install. The environment script uses it when present and otherwise leaves the shell unchanged.
 
 ```sh
 source scripts/env.sh
@@ -17,7 +19,13 @@ target/release/orbit --json device info
 
 Commands create a private `$HOME/.orbit-dev` catalog on the Mac's data filesystem. The mounted filesystem list can contain local paths. Keep it private. Mount records never become shares automatically.
 
-## Try a copy
+## Profiles and credentials
+
+Without a profile the original catalog stays in place. Add `--profile NAME` to isolate a new catalog. The first open migrates schema v1 to v2, preserving device, volume and share records. The Phase 1 binary cannot open v2. Preserve a consistent backup before upgrading a valued development catalog.
+
+Creating real credentials requires explicit `device init --keychain` on macOS. `--test-store` selects disposable plaintext files only under an isolated temporary home. Never use those test keys for valuable data. See [identity and pairing](docs/decisions/004-identity.md).
+
+## Try a local copy
 
 Run once with a fresh slot name. The following shell session uses Python 3 only to read the JSON IDs. All data stays inside Orbit's private sandbox.
 
@@ -38,7 +46,7 @@ Use `shares list` to recover a share ID, `shares revoke SHARE_ID` to withdraw ac
 
 The empty path lists the share root. Use `--offset` with the returned `next_offset` for a static directory. Order is native and may change between calls. Pages contain 1–512 requested entries. CLI skipping is capped at 100,000. For sustained enumeration use the Rust cursor.
 
-Add `--json` for scripts. Results go to stdout and errors to stderr. Exit codes are 0 success, 2 usage or limits, 3 missing, 4 denied, 5 conflict or duplicate, 6 storage or catalog failure, 7 unsupported, 8 changed or unverifiable data, 9 published with uncertain sync, and 130 cancelled.
+Add `--json` for scripts. Results go to stdout and errors to stderr. Exit codes are 0 success, 2 usage or limits, 3 missing, 4 denied, 5 conflict or duplicate, 6 storage or catalog failure, 7 unsupported, 8 changed or unverifiable data, 9 published with uncertain sync, 10 network or protocol error, 11 credential or invitation error, and 130 cancelled.
 
 ## Development
 

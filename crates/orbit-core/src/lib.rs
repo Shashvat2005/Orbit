@@ -1,4 +1,4 @@
-//! Headless, local storage primitives. This crate has no networking or UI runtime.
+//! Headless sandbox storage and explicitly started, authenticated peer sessions.
 mod domain;
 pub mod mounts;
 pub use domain::*;
