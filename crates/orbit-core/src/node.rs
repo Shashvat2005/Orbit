@@ -166,7 +166,7 @@ impl Engine {
         wire::reply(
             &mut *stream,
             1,
-            Ok(json!({"version":1,"capabilities":["ping"]})),
+            Ok(json!({"version":1,"capabilities":["ping","shares","browse","stat","download"]})),
         )?;
         for seq in 2..=REQUESTS {
             stream.sock.renew();
@@ -177,7 +177,10 @@ impl Engine {
             match req {
                 Request::Close => return wire::reply(stream, seq, Ok(Value::Null)),
                 Request::Ping => wire::reply(&mut *stream, seq, Ok(json!({"ok":true})))?,
-                _ => return wire::reply(stream, seq, Err(Error::Protocol)),
+                Request::Download { share, path } => {
+                    self.send_file(stream, seq, &fp, &epoch, share, &path)?
+                }
+                op => wire::reply(&mut *stream, seq, self.remote_query(&fp, &epoch, op))?,
             }
         }
         Ok(())
@@ -203,7 +206,7 @@ impl Engine {
             Request::Hello {
                 pairing: epoch.clone(),
                 versions: vec![1],
-                capabilities: vec!["ping".into()],
+                capabilities: vec!["ping".into(), "read".into()],
             },
         )?;
         if hello["version"] != 1

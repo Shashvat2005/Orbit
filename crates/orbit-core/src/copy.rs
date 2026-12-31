@@ -32,14 +32,14 @@ pub struct Receipt {
 }
 
 #[derive(PartialEq)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     id: String,
-    len: u64,
+    pub(crate) len: u64,
     changed: (i64, i64),
     modified: (i64, i64),
 }
 impl Snapshot {
-    fn of(file: &File) -> Result<Self> {
+    pub(crate) fn of(file: &File) -> Result<Self> {
         let m = file.metadata()?;
         Ok(Self {
             id: fs::binding(file)?,
@@ -51,15 +51,15 @@ impl Snapshot {
 }
 
 /// Staging is in Orbit's private directory, outside every authorized share.
-struct Staged<'a> {
+pub(crate) struct Staged<'a> {
     dir: &'a File,
     name: OsString,
-    file: File,
+    pub(crate) file: File,
     published: bool,
 }
 
 impl<'a> Staged<'a> {
-    fn new(dir: &'a File) -> Result<Self> {
+    pub(crate) fn new(dir: &'a File) -> Result<Self> {
         let name = OsString::from(format!("{}.part", Uuid::new_v4()));
         let file = fs::create(dir, &name)?;
         Ok(Self {
@@ -69,7 +69,7 @@ impl<'a> Staged<'a> {
             published: false,
         })
     }
-    fn publish(mut self, parent: &File, leaf: &OsStr) -> Result<()> {
+    pub(crate) fn publish(mut self, parent: &File, leaf: &OsStr) -> Result<()> {
         if fs::binding(&fs::regular(self.dir, &self.name)?)? != fs::binding(&self.file)? {
             return Err(Error::Verification);
         }

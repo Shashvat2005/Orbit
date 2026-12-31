@@ -87,6 +87,28 @@ pub enum Peers {
 
 #[derive(Subcommand)]
 pub enum Operation {
+    Shares,
+    /// One directory page, up to 128 entries.
+    Browse {
+        share: ShareId,
+        #[arg(default_value = "")]
+        path: String,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    Stat {
+        share: ShareId,
+        path: String,
+    },
+    /// Stream up to 64 MiB into an explicitly writable local sandbox.
+    Download {
+        share: ShareId,
+        path: String,
+        local_share: ShareId,
+        destination: std::path::PathBuf,
+    },
     /// With --watch press Return to repeat on the same session.
     Ping {
         #[arg(long)]
@@ -274,6 +296,77 @@ pub fn run(engine: &Engine, commands: Commands, json: bool) -> Result<()> {
         } => {
             let mut remote = engine.remote(&peer, address, lan)?;
             match action {
+                Operation::Shares => {
+                    let shares = remote.shares()?;
+                    let rows = shares.as_array().ok_or(Error::Protocol)?;
+                    output(&shares, json, || {
+                        if rows.is_empty() {
+                            "No authorized shares".into()
+                        } else {
+                            rows.iter()
+                                .map(|s| format!("{}  {}", field(s, "id"), field(s, "access")))
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        }
+                    })?;
+                }
+                Operation::Browse {
+                    share,
+                    path,
+                    offset,
+                    limit,
+                } => {
+                    let page = remote.browse(share, path, offset, limit)?;
+                    let rows = page["entries"].as_array().ok_or(Error::Protocol)?;
+                    output(&page, json, || {
+                        let mut lines = rows
+                            .iter()
+                            .map(|e| {
+                                format!("{}  {}", field(e, "name"), field(&e["metadata"], "kind"))
+                            })
+                            .collect::<Vec<_>>();
+                        if let Some(next) = page["next_offset"].as_u64() {
+                            lines.push(format!("Next offset {next}"))
+                        }
+                        if lines.is_empty() {
+                            "No entries".into()
+                        } else {
+                            lines.join("\n")
+                        }
+                    })?;
+                }
+                Operation::Stat { share, path } => {
+                    let info = remote.stat(share, path)?;
+                    output(&info, json, || {
+                        format!(
+                            "{}  {} bytes  modified {}",
+                            field(&info, "kind"),
+                            info["bytes"],
+                            info["modified_unix_seconds"]
+                        )
+                    })?;
+                }
+                Operation::Download {
+                    share,
+                    path,
+                    local_share,
+                    destination,
+                } => {
+                    let flag = Arc::new(AtomicBool::new(false));
+                    let signal = flag.clone();
+                    ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))
+                        .map_err(|_| Error::Unavailable)?;
+                    let receipt =
+                        remote.download(share, path, local_share, &destination, || {
+                            flag.load(Ordering::Relaxed)
+                        })?;
+                    output(&receipt, json, || {
+                        format!(
+                            "Verified {} bytes  BLAKE3 {}",
+                            receipt.bytes, receipt.blake3
+                        )
+                    })?;
+                }
                 Operation::Ping { watch } => loop {
                     output(&remote.ping()?, json, || "Connected".to_owned())?;
                     io::stdout().flush()?;
@@ -287,4 +380,8 @@ pub fn run(engine: &Engine, commands: Commands, json: bool) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn field(value: &serde_json::Value, key: &str) -> String {
+    safe(value[key].as_str().unwrap_or("unavailable"))
 }
