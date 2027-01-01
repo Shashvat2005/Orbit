@@ -78,27 +78,37 @@ fn resolver(key: Arc<CertifiedKey>) -> Arc<SingleCertAndKey> {
 impl Engine {
     pub(crate) fn connect_tls(&self, addr: SocketAddr, lan: bool, cert: &[u8]) -> Result<Outgoing> {
         address(addr, lan)?;
+        let setup = Instant::now();
         let mut roots = RootCertStore::empty();
         roots
             .add(CertificateDer::from(cert.to_vec()))
             .map_err(config_error)?;
+        let load = Instant::now();
+        let key = self.signing_key()?;
+        let key_ms = load.elapsed().as_secs_f64() * 1000.0;
         let mut config = ClientConfig::builder_with_provider(Arc::new(
             rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(config_error)?
         .with_root_certificates(roots)
-        .with_client_cert_resolver(resolver(self.signing_key()?));
+        .with_client_cert_resolver(resolver(key));
         config.alpn_protocols = vec![ALPN.to_vec()];
         let conn = ClientConnection::new(
             Arc::new(config),
             "orbit.invalid".try_into().map_err(config_error)?,
         )
         .map_err(config_error)?;
+        let trace = self.test_store && std::env::var_os("ORBIT_LATENCY_TRACE").is_some();
+        let setup_ms = setup.elapsed().as_secs_f64() * 1000.0;
+        let tcp_start = Instant::now();
         let tcp =
             TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(config_error)?;
+        let tcp_ms = tcp_start.elapsed().as_secs_f64() * 1000.0;
         let mut tls = StreamOwned::new(conn, Socket::new(tcp)?);
+        let tls_start = Instant::now();
         tls.conn.complete_io(&mut tls.sock).map_err(config_error)?;
+        let tls_ms = tls_start.elapsed().as_secs_f64() * 1000.0;
         if tls.conn.alpn_protocol() != Some(ALPN)
             || tls
                 .conn
@@ -108,6 +118,10 @@ impl Engine {
                 != Some(cert)
         {
             return Err(Error::Denied);
+        }
+        if trace {
+            eprintln!("ORBIT_SETUP total_ms={setup_ms:.3} signing_key_ms={key_ms:.3}");
+            eprintln!("ORBIT_LATENCY tcp_connect_ms={tcp_ms:.3} tls_handshake_ms={tls_ms:.3}");
         }
         Ok(tls)
     }

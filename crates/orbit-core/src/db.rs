@@ -18,7 +18,8 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
         "PRAGMA foreign_keys=ON;
                         PRAGMA trusted_schema=OFF;
                         PRAGMA synchronous=FULL;
-                        PRAGMA fullfsync=ON;",
+                        PRAGMA fullfsync=ON;
+                        PRAGMA checkpoint_fullfsync=ON;",
     )?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;

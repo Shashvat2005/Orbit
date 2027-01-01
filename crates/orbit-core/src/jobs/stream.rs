@@ -103,8 +103,10 @@ impl Run<'_> {
         Ok(hash)
     }
 
-    fn reserve(&self, remaining: u64) -> Result<()> {
-        let tx = self.e.writer()?;
+    // Caller holds the immediate transaction across the capacity check and
+    // reservation. No streaming, prefix hashing or network I/O under this lock.
+    fn reserve(&self, remaining: u64, item: &Item) -> Result<()> {
+        let tx = &self.e.conn;
         let other: i64 = tx.query_row(
             "SELECT coalesce(sum(reserved),0) FROM jobs WHERE id<>?",
             [&self.job.spec.id],
@@ -116,10 +118,9 @@ impl Run<'_> {
             return Err(Error::Io(ErrorKind::StorageFull));
         }
         tx.execute(
-            "UPDATE jobs SET reserved=? WHERE id=?",
-            params![remaining as i64, self.job.spec.id],
+            "UPDATE jobs SET reserved=?,current_item=? WHERE id=?",
+            params![remaining as i64, item.id, self.job.spec.id],
         )?;
-        tx.commit()?;
         Ok(())
     }
 
@@ -184,8 +185,22 @@ impl Run<'_> {
     }
 
     fn transfer_file(&self, item: &mut Item, origin: &mut Origin<'_>, info: &Info) -> Result<()> {
-        let (mut file, mut hash) = self.stage(item)?;
-        self.reserve(info.size - item.offset)?;
+        let (mut file, mut hash) = if item.binding.is_none() {
+            let tx = self.e.writer()?;
+            self.check()?;
+            self.record_source(item, info)?;
+            self.reserve(info.size, item)?;
+            let stage = self.stage(item)?;
+            tx.commit()?;
+            stage
+        } else {
+            let stage = self.stage(item)?;
+            let tx = self.e.writer()?;
+            self.record_source(item, info)?;
+            self.reserve(info.size - item.offset, item)?;
+            tx.commit()?;
+            stage
+        };
         let start = Instant::now();
         let base = item.offset;
         while item.offset < info.size {
@@ -199,21 +214,23 @@ impl Run<'_> {
             if rate > 0 {
                 count = count.min(rate.max(1))
             }
+            let mut read = 0_i64;
             let mut written = 0_i64;
             let source = origin.read(&item.src, info, item.offset, count, |data| {
+                read += data.len() as i64;
                 file.write_all(data)?;
                 hash.update(data);
                 written += data.len() as i64;
                 Ok(())
             });
             let network = if self.job.spec.source.is_some() {
-                written
+                read
             } else {
                 0
             };
             if source.is_err() {
                 self.e.conn.execute("UPDATE jobs SET read_bytes=read_bytes+?,network_received=network_received+?,written=written+? WHERE id=?",
-                    params![written,network,written,self.job.spec.id])?;
+                    params![read,network,written,self.job.spec.id])?;
             }
             let digest = source?;
             file.sync_all()?;
@@ -223,17 +240,22 @@ impl Run<'_> {
             item.offset += count;
             item.digest = Some(hash.finalize().to_hex().to_string());
             let bytes = item.offset - base;
-            self.pace(start, bytes)?;
             let speed = (bytes as f64 / start.elapsed().as_secs_f64()) as i64;
+            let speed = if rate > 0 {
+                speed.min(rate as i64)
+            } else {
+                speed
+            };
             let tx = self.e.writer()?;
-            self.check()?;
+            self.e.revalidate(self.job)?;
             tx.execute(
                 "UPDATE transfer_items SET offset=?,digest=?,updated=unixepoch() WHERE id=?",
                 params![item.offset as i64, item.digest, item.id],
             )?;
             tx.execute("UPDATE jobs SET reserved=?,read_bytes=read_bytes+?,network_received=network_received+?,written=written+?,speed=?,retries=0 WHERE id=?",
-                params![(info.size-item.offset) as i64,written,network,written,speed,self.job.spec.id])?;
+                params![(info.size-item.offset) as i64,read,network,written,speed,self.job.spec.id])?;
             tx.commit()?;
+            self.pace(start, bytes)?;
         }
         let digest = hash.finalize();
         if file.metadata()?.len() != info.size
@@ -327,6 +349,21 @@ impl Run<'_> {
         Ok(true)
     }
 
+    fn record_source(&self, item: &Item, info: &Info) -> Result<()> {
+        if item.version.is_none() {
+            self.e.conn.execute(
+                "UPDATE transfer_items SET size=?,version=?,parent=?,directory=? WHERE id=?",
+                params![
+                    info.size as i64,
+                    info.version,
+                    item.parent,
+                    item.directory,
+                    item.id
+                ],
+            )?;
+        }
+        Ok(())
+    }
     pub fn copy_item(&self, item: &mut Item, origin: &mut Origin<'_>) -> Result<()> {
         portable_path(&item.dst)?;
         let parent = self.parent(item)?;
@@ -352,16 +389,9 @@ impl Run<'_> {
             }
             item.parent = Some(fs::binding(&parent)?);
             item.directory = info.directory;
-            self.e.conn.execute(
-                "UPDATE transfer_items SET size=?,version=?,parent=?,directory=? WHERE id=?",
-                params![
-                    info.size as i64,
-                    info.version,
-                    item.parent,
-                    item.directory,
-                    item.id
-                ],
-            )?;
+            if item.directory {
+                self.record_source(item, &info)?;
+            }
         }
         if item.directory {
             return self.directory_item(item, &parent, origin, &info);

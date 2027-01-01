@@ -95,10 +95,6 @@ impl Run<'_> {
         let mut origin = Origin::new(self.e, self.job)?;
         while let Some(mut item) = self.next()? {
             self.check()?;
-            self.e.conn.execute(
-                "UPDATE jobs SET current_item=?,reserved=0 WHERE id=?",
-                params![item.id, self.job.spec.id],
-            )?;
             if let Err(err) = self.copy_item(&mut item, &mut origin) {
                 if matches!(err, Error::Conflict) && self.job.policy == Conflict::Skip {
                     self.e.conn.execute("UPDATE transfer_items SET state='skipped',reason='destination exists',updated=unixepoch() WHERE id=?",[item.id])?;
@@ -154,7 +150,9 @@ impl Run<'_> {
             ) => "waiting_storage",
             Err(_) => "failed",
         };
-        if let Some(ref requested) = intent {
+        if let Some(ref requested) = intent
+            && result.is_err()
+        {
             state = requested;
             reason = None;
         } else if matches!(state, "waiting_network" | "waiting_storage") {
@@ -197,7 +195,7 @@ impl Engine {
             return Ok(None);
         }
         let job = self.job(&id, None)?;
-        tx.execute("UPDATE jobs SET state='running',attempts=attempts+1,updated=unixepoch(),due=0 WHERE id=?",[id])?;
+        tx.execute("UPDATE jobs SET state='running',attempts=attempts+1,updated=unixepoch(),due=0,reason=NULL WHERE id=?",[id])?;
         tx.commit()?;
         Ok(Some(job))
     }

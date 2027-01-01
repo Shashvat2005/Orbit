@@ -97,6 +97,14 @@ impl Engine {
         let _lease = self.exclusive()?;
 
         let key = self.signing_key()?;
+        // Server profiles have concurrent readers and a long-lived writer.
+        // Preserve FULL synchronous commits, including for WAL checkpoints.
+        let mode: String = self
+            .conn
+            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+        if mode != "wal" {
+            return Err(Error::Unavailable);
+        }
         let listener = TcpListener::bind(addr).map_err(|_| Error::Network)?;
         listener.set_nonblocking(true)?;
         let bound = listener.local_addr()?;
@@ -186,12 +194,25 @@ impl Engine {
         for seq in 2..=REQUESTS {
             stream.sock.renew();
             let req = wire::request(&mut *stream, seq)?;
+            let parsed = Instant::now();
             if start.elapsed() > LIFETIME || !self.is_trusted(&fp, &epoch)? {
                 return wire::reply(stream, seq, Err(Error::Denied));
             }
             match req {
                 Request::Close => return wire::reply(stream, seq, Ok(Value::Null)),
-                Request::Ping => wire::reply(&mut *stream, seq, Ok(json!({"ok":true})))?,
+                Request::Ping => {
+                    let result = json!({"ok":true});
+                    let ready = Instant::now();
+                    wire::reply(&mut *stream, seq, Ok(result))?;
+                    if self.test_store && std::env::var_os("ORBIT_LATENCY_TRACE").is_some() {
+                        let sent = Instant::now();
+                        eprintln!(
+                            "ORBIT_PING process_us={} write_us={}",
+                            (ready - parsed).as_micros(),
+                            (sent - ready).as_micros()
+                        );
+                    }
+                }
                 Request::Transfer { command } => wire::reply(
                     &mut *stream,
                     seq,

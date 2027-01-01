@@ -191,6 +191,7 @@ pub(super) struct Origin<'a> {
     e: &'a Engine,
     job: &'a Job,
     session: Option<(Remote<'a>, Instant)>,
+    last_use: Instant,
 }
 
 impl<'a> Origin<'a> {
@@ -199,6 +200,7 @@ impl<'a> Origin<'a> {
             e,
             job,
             session: None,
+            last_use: Instant::now(),
         })
     }
     fn query(&self, path: &str, range: Option<Range>) -> Query {
@@ -219,7 +221,11 @@ impl<'a> Origin<'a> {
     }
     fn session(&mut self) -> Result<&mut Remote<'a>> {
         if self.session.as_ref().is_none_or(|(remote, opened)| {
-            remote.seq >= 250 || opened.elapsed() > Duration::from_secs(90)
+            // Prefix rehash or final verification may take longer than the
+            // server read deadline. Never get stuck retrying a stale socket.
+            remote.seq >= 250
+                || opened.elapsed() > Duration::from_secs(90)
+                || self.last_use.elapsed() > Duration::from_secs(5)
         }) {
             let peer = self.job.spec.source.as_deref().ok_or(Error::Protocol)?;
             let (addr, lan): (String, bool) = self
@@ -238,6 +244,7 @@ impl<'a> Origin<'a> {
                 Instant::now(),
             ));
         }
+        self.last_use = Instant::now();
         self.session
             .as_mut()
             .map(|s| &mut s.0)
