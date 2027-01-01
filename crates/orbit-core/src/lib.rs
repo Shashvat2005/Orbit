@@ -48,4 +48,4 @@ mod remote;
 #[cfg(unix)]
 mod jobs;
 #[cfg(unix)]
-pub use jobs::{Conflict, HistoryQuery, TransferCommand, TransferSpec};
+pub use jobs::{CatalogPage, Conflict, ContentLookup, HistoryQuery, TransferCommand, TransferSpec};

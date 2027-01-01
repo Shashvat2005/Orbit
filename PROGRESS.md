@@ -7,10 +7,10 @@
 - **3H.2 gate** · format, strict Clippy, release, 60 default and 5 opt-in Rust tests. The extended three-node, recovery and grouped publication labs passed. Three 1,000 × 1 KiB downloads per build showed median 5.054 → 5.170 s with unchanged commit and sync counts. No 10,000-file run this session.
 
 - **3H.3** adds SQLite v5 job snapshots and append-only event triggers, local history list/search/inspect and an authorized job-only controller timeline. Job and item outcomes survive retries. Legacy jobs retain a single observation and no invented content identity. See `jobs/history.sql`, `history.rs` and the extended three-node lab.
+- **3H.4** adds v6 views, scoped locate/inspect/lookup and physical alias-aware duplicate estimates. Verified current grants, empty and replaced files, renamed, disconnected, wrong and cloned slots. Live probes are metadata only. Full default suite, targeted attachment test and strict Clippy passed.
 
 ## Remaining Phase 3H
 
-2. **3H.4 · Location and lookup.** Build authorized last-observation views and exact-content lookup by content, item or selected sandbox file. Handle reattachment, replacement, aliases, ambiguous volume IDs and duplicates without claiming present availability, protection or reclaimable space. No automatic skipping or deletion.
 3. **3H.5 · Explicit verification and statistics.** Add bounded cancellable verification, progress, independent expected versus observed facts and stale, missing, changed, inaccessible and offline states. Expose privacy-scoped catalog commands and logical protection counts. No background scans or global remote hash queries.
 4. **3H.6 · Validation.** Cover remaining authorization, disconnect, rename, recovery, concurrency and pagination cases. Measure database, WAL, indexes, query plans and latency on generated 1k, 10k and 100k records. Compare the full release transfer matrix to `phase-3p` including 10,000 small files and larger files. Finish the docs and CLI walkthrough, run all gates and only then tag `phase-3h`.
 

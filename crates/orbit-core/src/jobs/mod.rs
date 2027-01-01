@@ -557,7 +557,8 @@ mod tests {
         )?;
         // Reconstruct the pre-migration catalog in the disposable profile.
         e.conn.execute_batch(
-            "DROP TRIGGER history_item;
+            "DROP VIEW catalog_state; DROP VIEW catalog_authorized; DROP VIEW catalog_heads; DROP VIEW catalog_observations;
+             DROP TRIGGER history_item;
              DROP TRIGGER history_accept;
              DROP TRIGGER history_state;
              DROP TRIGGER history_control;
@@ -581,7 +582,7 @@ mod tests {
             e.grant_stamp("peer", "epoch", s.to_share, true)?,
             "revision"
         );
-        assert_eq!(e.schema_version(), 5);
+        assert_eq!(e.schema_version(), 6);
         e.check_catalog()
     }
 }
@@ -598,3 +599,7 @@ pub(crate) mod profile;
 mod recovery;
 mod scheduler;
 mod stream;
+
+mod hash_file;
+mod locations;
+pub use locations::{CatalogPage, ContentLookup};

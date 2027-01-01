@@ -252,3 +252,138 @@ fn history_retains_failed_attempt_and_one_success_across_replay() -> Result<()> 
     assert!(matches!(lab.e.history(&q), Err(Error::Limit)));
     Ok(())
 }
+
+#[test]
+fn exact_lookup_and_duplicates_are_scoped_and_read_only() -> Result<()> {
+    let mut lab = Lab::new()?;
+    disk::write(lab.roots[0].join("src"), b"same")?;
+    for (n, dst) in [(0, "one"), (1, "two")] {
+        let spec = lab.submit(0, n, "src", dst, Conflict::Fail)?;
+        lab.run(&spec.id)?;
+    }
+    let hash = blake3::hash(b"same").to_hex().to_string();
+    let q = CatalogPage {
+        live: true,
+        ..Default::default()
+    };
+    let group = lab.e.catalog_duplicates(4, q)?;
+    assert_eq!(group["groups"][0]["known_locations"], 2);
+    assert_eq!(group["groups"][0]["volume_count"], 2);
+    assert_eq!(group["groups"][0]["redundant_logical_bytes"], 4);
+    let locs = lab.e.catalog_locate(&hash, q)?;
+    let first = &locs["locations"][0];
+    assert_eq!(first["path"], "two");
+    assert_eq!(first["file_state"], "metadata_matches");
+    let id = first["location_id"].as_str().ok_or(Error::Schema)?;
+    let item = first["item_id"].as_str().ok_or(Error::Schema)?;
+    let stop = AtomicBool::new(false);
+    for input in [
+        ContentLookup::Digest(hash.clone()),
+        ContentLookup::Item(item.into()),
+        ContentLookup::File(lab.shares[0], "src".into()),
+    ] {
+        let data = lab.e.catalog_lookup(input, q, &stop)?;
+        assert_eq!(data["locations"], locs["locations"]);
+    }
+    let scoped = CatalogPage {
+        share: Some(lab.shares[0]),
+        ..q
+    };
+    assert!(lab.e.catalog_duplicates(0, scoped)?["groups"][0].is_null());
+    assert!(lab.e.catalog_inspect(id, scoped).is_err());
+    assert!(
+        lab.e
+            .catalog_lookup(ContentLookup::Item(item.into()), scoped, &stop)
+            .is_err()
+    );
+    assert!(
+        lab.e
+            .catalog_lookup(
+                ContentLookup::File(lab.shares[0], "../files/src".into()),
+                q,
+                &stop
+            )
+            .is_err()
+    );
+    disk::write(lab.roots[1].join("two"), b"changed")?;
+    assert_eq!(lab.e.catalog_inspect(id, q)?["file_state"], "changed");
+    disk::remove_file(lab.roots[1].join("two"))?;
+    assert_eq!(lab.e.catalog_inspect(id, q)?["file_state"], "missing");
+    lab.e.revoke(lab.shares[1])?;
+    assert!(lab.e.catalog_locate(&hash, q)?["locations"][1].is_null());
+    assert!(lab.e.catalog_inspect(id, q).is_err());
+    Ok(())
+}
+
+#[test]
+fn superseded_locations_remain_in_lookup_but_leave_duplicate_groups() -> Result<()> {
+    let lab = Lab::new()?;
+    let hash = blake3::hash(b"").to_hex().to_string();
+    for (i, bytes) in [b"".as_slice(), b"", b"new"].into_iter().enumerate() {
+        let n = i.min(1);
+        disk::write(lab.roots[0].join("source"), bytes)?;
+        if i == 2 {
+            disk::remove_file(lab.roots[1].join("same"))?;
+        }
+        let spec = lab.submit(0, n, "source", "same", Conflict::Fail)?;
+        lab.run(&spec.id)?;
+        if i == 1 {
+            assert_eq!(
+                lab.e.catalog_duplicates(0, Default::default())?["groups"][0]["bytes"],
+                0
+            )
+        }
+    }
+    let q = CatalogPage::default();
+    assert!(lab.e.catalog_duplicates(0, q)?["groups"][0].is_null());
+    assert!(lab.e.catalog_locate(&hash, q)?["locations"][1].is_null());
+    let data = lab
+        .e
+        .catalog_lookup(ContentLookup::Digest(hash), q, &AtomicBool::new(false))?;
+    assert_eq!(data["locations"][0]["last_result"], "superseded");
+    Ok(())
+}
+
+#[test]
+fn catalog_follows_volume_not_slot_and_rejects_ambiguous_markers() -> Result<()> {
+    let mut lab = Lab::new()?;
+    disk::write(lab.roots[0].join("source"), b"history")?;
+    let spec = lab.submit(0, 1, "source", "target", Conflict::Fail)?;
+    lab.run(&spec.id)?;
+    let q = CatalogPage {
+        live: true,
+        ..Default::default()
+    };
+    let digest = blake3::hash(b"history").to_hex().to_string();
+    let first = lab.e.catalog_locate(&digest, q)?;
+    let id = first["locations"][0]["location_id"]
+        .as_str()
+        .ok_or(Error::Schema)?;
+    let slot = lab.roots[1].parent().ok_or(Error::Schema)?;
+    let slots = slot.parent().ok_or(Error::Schema)?;
+    let away = lab._home.path().join("away");
+    disk::rename(slot, &away)?;
+    assert_eq!(
+        lab.e.catalog_inspect(id, q)?["volume_state"],
+        "disconnected"
+    );
+    lab.e.register("catalog-b", false)?;
+    disk::write(slot.join("files/target"), b"unrelated")?;
+    assert_eq!(lab.e.catalog_inspect(id, q)?["file_state"], "offline");
+    let moved = slots.join("renamed");
+    disk::rename(away, &moved)?;
+    assert_eq!(lab.e.catalog_inspect(id, q)?["slot"], "renamed");
+    assert_eq!(
+        lab.e.catalog_inspect(id, q)?["file_state"],
+        "metadata_matches"
+    );
+    disk::create_dir_all(slots.join("clone/.orbit"))?;
+    disk::copy(
+        moved.join(".orbit/volume.json"),
+        slots.join("clone/.orbit/volume.json"),
+    )?;
+    let row = lab.e.catalog_inspect(id, q)?;
+    assert_eq!(row["volume_state"], "duplicate");
+    assert_eq!(row["file_state"], "ambiguous");
+    Ok(())
+}

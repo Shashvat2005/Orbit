@@ -1,3 +1,4 @@
+mod catalog;
 mod control;
 mod history;
 mod transfers;
@@ -31,6 +32,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect known destination content in currently granted shares.
+    Catalog {
+        #[command(subcommand)]
+        action: catalog::Action,
+    },
     /// Search this profile's destination-owned copy history.
     History {
         #[command(subcommand)]
@@ -199,6 +205,7 @@ fn run(cli: Cli) -> Result<(), Error> {
     }
     let device_id = engine.device_id()?;
     match cli.command {
+        Command::Catalog { action } => catalog::run(&engine, action, json),
         Command::History { action } => history::run(&engine, action, json),
         Command::Transfers { action } => transfers::run(action, json, |cmd| engine.transfer(cmd)),
         Command::Control(commands) => control::run(&engine, commands, json),
