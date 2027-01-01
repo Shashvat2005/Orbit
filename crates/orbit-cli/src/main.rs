@@ -1,4 +1,5 @@
 mod control;
+mod transfers;
 use clap::{Parser, Subcommand};
 use orbit_core::{
     Access, Engine, Error, ShareId, SharedRoot, VolumeAttachment, VolumeId,
@@ -29,6 +30,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Manage persistent job records at the destination.
+    Transfers {
+        #[command(subcommand)]
+        action: transfers::Action,
+    },
     #[command(flatten)]
     Control(control::Commands),
     /// Check the local catalog, device and sandbox state.
@@ -187,6 +193,7 @@ fn run(cli: Cli) -> Result<(), Error> {
     }
     let device_id = engine.device_id()?;
     match cli.command {
+        Command::Transfers { action } => transfers::run(action, json, |cmd| engine.transfer(cmd)),
         Command::Control(commands) => control::run(&engine, commands, json),
         Command::Shares {
             command: SharesCommand::Permissions(action),

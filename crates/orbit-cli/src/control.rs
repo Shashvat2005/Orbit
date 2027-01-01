@@ -56,6 +56,9 @@ pub enum Node {
         /// Explicitly advertise a random service name over mDNS.
         #[arg(long, requires = "lan")]
         advertise: bool,
+        /// Concurrent transfer workers, 1 to 4.
+        #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u8).range(1..=4))]
+        jobs: u8,
     },
     Status,
     Stop,
@@ -204,6 +207,7 @@ pub fn run(engine: &Engine, commands: Commands, json: bool) -> Result<()> {
                 bind,
                 lan,
                 advertise,
+                jobs,
             } => {
                 if advertise && !matches!(bind,SocketAddr::V4(a) if a.ip().is_private()) {
                     return Err(Error::Denied);
@@ -213,9 +217,9 @@ pub fn run(engine: &Engine, commands: Commands, json: bool) -> Result<()> {
                 let handler = stop.clone();
                 ctrlc::set_handler(move || handler.store(true, Ordering::Relaxed))
                     .map_err(|_| Error::Unavailable)?;
-                engine.serve(
+                engine.serve_with_limit(
                     bind,
-                    lan,
+                    lan,jobs,
                     |addr| {
                         if advertise {
                             advertisement=orbit_core::discovery::Advertisement::start(addr).ok();

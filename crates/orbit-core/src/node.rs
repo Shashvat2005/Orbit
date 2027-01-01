@@ -83,9 +83,19 @@ impl Engine {
         ready: impl FnOnce(SocketAddr) -> Result<()>,
         stop: impl Fn() -> bool,
     ) -> Result<()> {
+        self.serve_with_limit(addr, lan, 1, ready, stop)
+    }
+    pub fn serve_with_limit(
+        &self,
+        addr: SocketAddr,
+        lan: bool,
+        jobs: u8,
+        ready: impl FnOnce(SocketAddr) -> Result<()>,
+        stop: impl Fn() -> bool,
+    ) -> Result<()> {
         transport::address(addr, lan)?;
         let _lease = self.exclusive()?;
-        self.recover_jobs()?;
+
         let key = self.signing_key()?;
         let listener = TcpListener::bind(addr).map_err(|_| Error::Network)?;
         listener.set_nonblocking(true)?;
@@ -95,6 +105,7 @@ impl Engine {
             [bound.to_string()],
         )?;
         let outcome = (|| {
+            let _pool = self.job_pool(jobs)?;
             ready(bound)?;
             let mut workers = Workers(Vec::new());
             let mut next = Instant::now();

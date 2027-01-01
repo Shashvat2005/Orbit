@@ -476,3 +476,9 @@ mod tests {
         e.check_catalog()
     }
 }
+
+mod origin;
+#[cfg(test)]
+mod recovery;
+mod scheduler;
+mod stream;

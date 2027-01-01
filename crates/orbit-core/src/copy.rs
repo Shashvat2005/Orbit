@@ -31,7 +31,7 @@ pub struct Receipt {
     pub blake3: String,
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Serialize)]
 pub(crate) struct Snapshot {
     id: String,
     pub(crate) len: u64,

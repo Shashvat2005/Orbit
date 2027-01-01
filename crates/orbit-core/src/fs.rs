@@ -70,17 +70,18 @@ pub(crate) fn create(parent: &File, name: &OsStr) -> Result<File> {
 }
 
 pub(crate) fn regular(parent: &File, name: &OsStr) -> Result<File> {
+    open_regular(parent, name, OFlags::RDONLY)
+}
+pub(crate) fn writable_stage(parent: &File, name: &OsStr) -> Result<File> {
+    open_regular(parent, name, OFlags::RDWR)
+}
+fn open_regular(parent: &File, name: &OsStr, access: OFlags) -> Result<File> {
     use rustix::fs::{AtFlags, FileType};
     let stat = fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink != 1 {
         return Err(Error::Denied);
     }
-    let file = File::from(fs::openat(
-        parent,
-        name,
-        flags() | OFlags::RDONLY,
-        Mode::empty(),
-    )?);
+    let file = File::from(fs::openat(parent, name, flags() | access, Mode::empty())?);
     let m = file.metadata()?;
     if !m.is_file()
         || m.nlink() != 1
