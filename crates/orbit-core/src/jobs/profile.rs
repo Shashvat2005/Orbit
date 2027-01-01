@@ -89,3 +89,13 @@ pub(crate) fn time<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
     let _scope = span(name);
     f()
 }
+
+/// Count operations performed on scoped helper threads. Their wall time is
+/// charged only once, to the coordinating thread's enclosing span.
+pub(super) fn count(name: &'static str, n: usize) {
+    ACTIVE.with(|cell| {
+        if let Some(s) = cell.borrow_mut().as_mut() {
+            s.spans.entry(name).or_default().0 += n as u64;
+        }
+    });
+}

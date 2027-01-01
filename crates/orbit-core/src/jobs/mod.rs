@@ -503,6 +503,7 @@ mod tests {
     }
 }
 
+mod group;
 pub(crate) mod origin;
 pub(crate) mod profile;
 #[cfg(test)]

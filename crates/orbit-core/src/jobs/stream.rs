@@ -14,21 +14,21 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-fn stage_name(binding: &str) -> Result<&str> {
+pub(super) fn stage_name(binding: &str) -> Result<&str> {
     let (name, _) = binding.split_once('/').ok_or(Error::Schema)?;
     if uuid(name)? != name {
         return Err(Error::Schema);
     }
     Ok(name)
 }
-fn matches_binding(file: &File, binding: &str) -> Result<()> {
+pub(super) fn matches_binding(file: &File, binding: &str) -> Result<()> {
     if binding.split_once('/').ok_or(Error::Schema)?.1 != fs::binding(file)? {
         return Err(Error::Verification);
     }
     Ok(())
 }
 
-fn exists(parent: &File, name: &OsStr) -> Result<bool> {
+pub(super) fn exists(parent: &File, name: &OsStr) -> Result<bool> {
     match sys::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(_) => Ok(true),
         Err(rustix::io::Errno::NOENT) => Ok(false),
@@ -36,12 +36,12 @@ fn exists(parent: &File, name: &OsStr) -> Result<bool> {
     }
 }
 
-fn leaf(path: &str) -> Result<&OsStr> {
+pub(super) fn leaf(path: &str) -> Result<&OsStr> {
     Path::new(path).file_name().ok_or(Error::InvalidPath)
 }
 
 impl Run<'_> {
-    fn parent(&self, item: &Item) -> Result<File> {
+    pub(super) fn parent(&self, item: &Item) -> Result<File> {
         let _scope = profile::span("parent");
         let parts = fs::components(Path::new(&item.dst))?;
         let (_, dirs) = parts.split_last().ok_or(Error::InvalidPath)?;
@@ -109,7 +109,7 @@ impl Run<'_> {
 
     // Caller holds the immediate transaction across the capacity check and
     // reservation. No streaming, prefix hashing or network I/O under this lock.
-    fn reserve(&self, remaining: u64, item: &Item) -> Result<()> {
+    pub(super) fn reserve(&self, remaining: u64, item: &Item) -> Result<()> {
         let _scope = profile::span("reserve");
         let tx = &self.e.conn;
         let other: i64 = tx.query_row(
@@ -293,9 +293,18 @@ impl Run<'_> {
 
     pub(super) fn publish(&self, item: &Item) -> Result<()> {
         let _scope = profile::span("publish");
+        let tx = self.e.writer()?;
+        let parent = self.rename_stage(item)?;
+        self.finish(item, &parent)?;
+        profile::time("finish_commit", || tx.commit())?;
+        Ok(())
+    }
+
+    // Caller holds the publication transaction and syncs both directories
+    // before committing any success. No network requests inside this lock.
+    pub(super) fn rename_stage(&self, item: &Item) -> Result<File> {
         let binding = item.binding.as_deref().ok_or(Error::Schema)?;
         let stage = stage_name(binding)?;
-        let tx = self.e.writer()?;
         self.check()?;
         let parent = self.parent(item)?;
         if item.directory {
@@ -312,9 +321,7 @@ impl Run<'_> {
             RenameFlags::NOREPLACE,
         )?;
         drop(_rename);
-        self.finish(item, &parent)?;
-        profile::time("finish_commit", || tx.commit())?;
-        Ok(())
+        Ok(parent)
     }
 
     fn finish(&self, item: &Item, parent: &File) -> Result<()> {
@@ -363,7 +370,7 @@ impl Run<'_> {
         Ok(true)
     }
 
-    fn record_source(&self, item: &Item, info: &Info) -> Result<()> {
+    pub(super) fn record_source(&self, item: &Item, info: &Info) -> Result<()> {
         let _scope = profile::span("record_source");
         if item.version.is_none() {
             self.e.conn.execute(
@@ -425,7 +432,7 @@ impl Run<'_> {
 
 // Preserve spelling. Refuse names which cannot be represented unchanged on
 // mainstream desktop targets. Filesystem-specific aliases still meet NOREPLACE.
-fn portable_path(path: &str) -> Result<()> {
+pub(super) fn portable_path(path: &str) -> Result<()> {
     for name in path.split('/') {
         let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
         if name.ends_with([' ', '.'])

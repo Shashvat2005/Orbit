@@ -189,7 +189,7 @@ impl Engine {
             &mut *stream,
             1,
             Ok(
-                json!({"version":1,"capabilities":["ping","shares","browse","stat","download","transfers"]}),
+                json!({"version":1,"capabilities":["ping","shares","browse","stat","download","transfers","small_files"]}),
             ),
         )?;
         for seq in 2..=REQUESTS {
@@ -219,6 +219,9 @@ impl Engine {
                     seq,
                     self.transfer_as(Some((&fp, &epoch)), command),
                 )?,
+                Request::SmallFiles { request } => {
+                    self.serve_small(stream, seq, (&fp, &epoch), request)?
+                }
                 Request::Source { query } => {
                     self.serve_source(stream, seq, (&fp, &epoch), query)?
                 }
@@ -261,7 +264,11 @@ impl Engine {
         {
             return Err(Error::Protocol);
         }
+        let small_files = hello["capabilities"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|c| c == "small_files"));
         Ok(Remote {
+            small_files,
             engine: self,
             tls,
             fp: fp.to_owned(),
@@ -277,6 +284,7 @@ pub struct Remote<'a> {
     pub(crate) fp: String,
     pub(crate) epoch: String,
     pub(crate) seq: u32,
+    pub(crate) small_files: bool,
 }
 
 impl Remote<'_> {

@@ -39,7 +39,7 @@ impl Fixture {
     fn run(&self) -> Result<Value> {
         let _lease = self.e.exclusive()?;
         self.e.recover_jobs()?;
-        assert!(self.e.execute_next(&AtomicBool::new(false))?);
+        assert!(self.e.execute_next(&AtomicBool::new(false), 4)?);
         self.e.status(&self.id, None)
     }
     fn interrupt(&self, amount: usize) -> Result<PathBuf> {
@@ -243,6 +243,7 @@ fn page_boundary_yields_to_files_and_rejects_directory_change() -> Result<()> {
         e: &lab.e,
         job: &job,
         stop: &stop,
+        sync_width: 4,
     };
     let mut origin = origin::Origin::new(&lab.e, &job)?;
     for _ in 0..3 {
@@ -289,6 +290,7 @@ fn before_rename_resume_and_late_collision_preserve_both_files() -> Result<()> {
         e: &lab.e,
         job: &item_state,
         stop: &stop,
+        sync_width: 4,
     };
     let item = run.next()?.ok_or(Error::Missing)?;
     disk::write(lab.root.join("out"), b"racer")?;
@@ -379,7 +381,7 @@ fn backoff_stops_then_operator_can_retry() -> Result<()> {
     }
     assert_eq!(lab.run()?["state"], "failed");
     disk::rename(parked, slot)?;
-    assert!(!lab.e.execute_next(&AtomicBool::new(false))?);
+    assert!(!lab.e.execute_next(&AtomicBool::new(false), 4)?);
     lab.e.transfer(TransferCommand::Control {
         id: lab.id.clone(),
         action: "retry".into(),
@@ -387,5 +389,77 @@ fn backoff_stops_then_operator_can_retry() -> Result<()> {
         policy: None,
     })?;
     assert_eq!(lab.run()?["state"], "completed");
+    Ok(())
+}
+
+#[test]
+fn grouped_members_respect_byte_cap_and_recover_missing_and_corrupt_stages() -> Result<()> {
+    let lab = Fixture::new(b"")?;
+    let input = lab.root.join("in");
+    disk::remove_file(&input)?;
+    disk::create_dir(&input)?;
+    for i in 0..10_u8 {
+        disk::write(input.join(i.to_string()), vec![i; 65536])?;
+    }
+    let job = lab.e.job(&lab.id, None)?;
+    let stop = AtomicBool::new(false);
+    let run = scheduler::Run {
+        e: &lab.e,
+        job: &job,
+        stop: &stop,
+        sync_width: 2,
+    };
+    let mut origin = origin::Origin::new(&lab.e, &job)?;
+    for _ in 0..2 {
+        let mut item = run.next()?.ok_or(Error::Missing)?;
+        run.copy_item(&mut item, &mut origin)?;
+    }
+    let item = run.next()?.ok_or(Error::Missing)?;
+    assert!(run.try_group(&item, &mut origin)?);
+    let halfway = lab.e.status(&lab.id, None)?;
+    assert_eq!(halfway["completed_items"], 5);
+    assert_eq!(halfway["verified"], 262144);
+    let parent = lab.root.join("out");
+    // Reconstruct two unpublished intents without touching the other files.
+    let mut stmt=lab.e.conn.prepare("SELECT id,dst,binding FROM transfer_items WHERE state='completed' AND directory=0 ORDER BY rowid LIMIT 2")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (i, (id, dst, binding)) in rows.into_iter().enumerate() {
+        let path = lab
+            ._home
+            .path()
+            .join(".orbit-dev/staging")
+            .join(stream::stage_name(&binding)?);
+        disk::rename(lab.root.join(dst), &path)?;
+        lab.e.conn.execute(
+            "UPDATE transfer_items SET state='publishing' WHERE id=?",
+            [id],
+        )?;
+        if i == 0 {
+            disk::remove_file(path)?
+        } else {
+            disk::write(path, vec![255; 65536])?
+        }
+    }
+    // Losing both names after intent is ambiguous. The owner must wait
+    // rather than assume its prior publication never happened.
+    assert_eq!(lab.run()?["state"], "waiting_storage");
+    // Replay the missing file as a pre-intent interruption instead. This
+    // case can be rebuilt, as can the other, still-bound damaged stage.
+    lab.e.conn.execute("UPDATE transfer_items SET state='queued',offset=0,digest=NULL WHERE rowid=(SELECT min(rowid) FROM transfer_items WHERE state='publishing')", [])?;
+    lab.e.conn.execute("UPDATE jobs SET due=0", [])?;
+    let status = lab.run()?;
+    assert_eq!(status["state"], "completed");
+    assert_eq!(status["verified"], 655360);
+    for i in 0..10_u8 {
+        assert_eq!(disk::read(parent.join(i.to_string()))?, vec![i; 65536]);
+    }
     Ok(())
 }

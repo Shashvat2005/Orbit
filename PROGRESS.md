@@ -1,5 +1,7 @@
 # Orbit handoff · 2027-01-01
 
+**Phase 3P.2** groups up to 32 fresh siblings and 1 MiB behind three persistence boundaries. Each file retains a synced, verified stage and exclusive publication. The verification budget is eight across executor lanes. Strict Clippy, Rust tests, release, `python3 -B scripts/batch_recovery.py` and a mixed-version transfer from a phase-3 provider passed. Initial 100-file download engine time fell to 0.625 s with four workers. Next measure streaming buffers and checkpoint replay.
+
 **Phase 3P in progress.** Phase 3P.1 reproduced 45.54 s for 1,000 historical small files at d543f72. For 100 x 1 KiB downloads, 4.97 s engine wall included 1.27 s directory sync, 0.83 s file sync and 1.73 s in four publisher commit paths per file. Two TLS sessions served 305 requests. Source traffic persistence overlapped receiver wait. Next group small-file persistence with crash reconciliation. Run `python3 -B scripts/perf_suite.py --mode download --count 100 --repeat 3` after building release. The user authorized GitHub pushes for this milestone.
 
 **Phase 3 complete for the macOS sandbox and loopback. Phase 3C follows performance engineering.** Start with a Linux build and generated fixture suite. Follow with native Windows handle, reparse, metadata and publication checks. No production data or hardware test is authorized by this milestone. Phase 3D is the preserved [Impeccable brief](docs/DESIGN-BRIEF.md). Phase 4 is the production desktop frontend and local IPC. See the [roadmap](docs/ROADMAP.md).
@@ -33,4 +35,4 @@ python3 -B scripts/recovery.py
 | 3.6a | `6f0f813` | WAL, preparation transactions, recovery and measurement labs |
 | 3.6b | `8f7cff5` | Provenance checks, retry quotas, rename and large-offset tests |
 
-The phase-3 checkpoint includes the walkthrough, verification record and CLI help. All commits and annotated tags remain local.
+The phase-3 checkpoint includes the walkthrough, verification record and CLI help. The user authorized publishing these checkpoints to GitHub.

@@ -22,6 +22,7 @@ impl Drop for Pool {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Item {
     pub id: String,
     pub src: String,
@@ -41,6 +42,7 @@ pub(super) struct Run<'a> {
     pub e: &'a Engine,
     pub job: &'a Job,
     pub stop: &'a AtomicBool,
+    pub sync_width: usize,
 }
 impl Run<'_> {
     pub fn check(&self) -> Result<()> {
@@ -97,8 +99,31 @@ impl Run<'_> {
 
     fn execute(&self) -> Result<()> {
         let mut origin = Origin::new(self.e, self.job)?;
+        let mut single = false;
         while let Some(mut item) = self.next()? {
             self.check()?;
+            if !single && self.can_group(&item) {
+                match self.try_group(&item, &mut origin) {
+                    Ok(true) => continue,
+                    Ok(false) => (),
+                    // Reload durable state after a partial group. The normal
+                    // path owns individual conflicts, recovery and failures.
+                    Err(
+                        Error::Changed
+                        | Error::Missing
+                        | Error::Conflict
+                        | Error::Unsupported
+                        | Error::Verification
+                        | Error::InvalidPath,
+                    ) => {
+                        single = true;
+                        origin = Origin::new(self.e, self.job)?;
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            single = false;
             if let Err(err) = self.copy_item(&mut item, &mut origin) {
                 if matches!(err, Error::Conflict) && self.job.policy == Conflict::Skip {
                     self.e.conn.execute("UPDATE transfer_items SET state='skipped',reason='destination exists',updated=unixepoch() WHERE id=?",[item.id])?;
@@ -214,7 +239,7 @@ impl Engine {
         Ok(Some(job))
     }
 
-    pub(super) fn execute_next(&self, stop: &AtomicBool) -> Result<bool> {
+    pub(super) fn execute_next(&self, stop: &AtomicBool, sync_width: usize) -> Result<bool> {
         let mut report = profile::Report::new(self.test_store);
         let Some(job) = self.claim()? else {
             return Ok(false);
@@ -224,6 +249,7 @@ impl Engine {
             e: self,
             job: &job,
             stop,
+            sync_width,
         };
         let result = run.execute();
         // A transient catalog lock must not strand an active claim.
@@ -250,6 +276,18 @@ impl Engine {
             stop: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
         };
+        // Divide a fixed verification budget between executor lanes. Only
+        // the disposable lab can request the larger comparison width.
+        let budget = if self.test_store {
+            std::env::var("ORBIT_BENCH_SYNC_WORKERS")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|n| matches!(n, 1 | 2 | 4 | 8 | 16))
+                .unwrap_or(8)
+        } else {
+            8
+        };
+        let width = (budget / usize::from(count)).max(1);
         for _ in 0..count {
             let stop = pool.stop.clone();
             let worker = self.worker()?;
@@ -259,7 +297,7 @@ impl Engine {
                         .name("orbit-copy".into())
                         .spawn(move || {
                             while !stop.load(Ordering::Acquire) {
-                                if !matches!(worker.execute_next(&stop), Ok(true)) {
+                                if !matches!(worker.execute_next(&stop, width), Ok(true)) {
                                     thread::park_timeout(Duration::from_millis(100))
                                 }
                             }

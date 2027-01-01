@@ -31,6 +31,9 @@ pub(crate) enum Request {
     Transfer {
         command: crate::TransferCommand,
     },
+    SmallFiles {
+        request: crate::jobs::origin::SmallFiles,
+    },
     Source {
         query: crate::jobs::origin::Query,
     },

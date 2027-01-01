@@ -398,3 +398,146 @@ fn listing(dir: &File, offset: u32) -> Result<Batch> {
         digest: hash.finalize().to_hex().to_string(),
     })
 }
+
+// This extension is only used after a capability check. The original range
+// operation remains available on both sides for Phase 3 compatibility.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SmallFiles {
+    share: ShareId,
+    controller: Option<String>,
+    entries: Vec<(String, u64, String)>,
+}
+
+impl Engine {
+    pub(crate) fn serve_small(
+        &self,
+        tls: &mut Incoming,
+        seq: u32,
+        peer: (&str, &str),
+        request: SmallFiles,
+    ) -> Result<()> {
+        let _scope = profile::span("small_request");
+        let entries = &request.entries;
+        if entries.is_empty()
+            || entries.len() > group::MAX_FILES
+            || entries.iter().any(|e| e.1 > FRAME as u64)
+            || entries.iter().map(|e| e.1).sum::<u64>() > group::MAX_BYTES
+        {
+            return wire::reply(tls, seq, Err(Error::Limit));
+        }
+        wire::reply(&mut *tls, seq, Ok(json!(entries.len())))?;
+        let mut sent = 0_i64;
+        let result = (|| {
+            let mut digests = Vec::with_capacity(entries.len());
+            let mut buf = vec![0; FRAME];
+            for (path, size, version) in entries {
+                let q = Query {
+                    share: request.share,
+                    path: path.clone(),
+                    controller: request.controller.clone(),
+                    range: None,
+                    page: None,
+                };
+                let grant = self.source_grant(peer, &q)?;
+                let mut file = open(self, &q)?;
+                let before = info(&file, &grant)?;
+                if before.directory || before.version != *version || before.size != *size {
+                    return Err(Error::Changed);
+                }
+                let bytes = &mut buf[..*size as usize];
+                profile::time("source_read", || file.read_exact(bytes))
+                    .map_err(|_| Error::Changed)?;
+                let digest = profile::time("source_hash", || blake3::hash(bytes));
+                if info(&file, &grant)? != before || info(&open(self, &q)?, &grant)? != before {
+                    return Err(Error::Changed);
+                }
+                if self.source_grant(peer, &q)? != grant {
+                    return Err(Error::Denied);
+                }
+                if !bytes.is_empty() {
+                    profile::time("frame_write", || wire::frame(&mut *tls, bytes, FRAME))?;
+                    sent += *size as i64;
+                }
+                digests.push(digest.to_hex().to_string());
+            }
+            Ok(json!(digests))
+        })();
+        if sent > 0 {
+            profile::time("traffic_commit", || {
+                self.conn.execute("UPDATE traffic SET sent=sent+?", [sent])
+            })?;
+        }
+        wire::frame(&mut *tls, &[], FRAME)?;
+        wire::reply(tls, seq, result)
+    }
+}
+
+impl Origin<'_> {
+    pub(super) fn can_group(&mut self) -> Result<bool> {
+        Ok(self.job.spec.source.is_none() || self.session()?.small_files)
+    }
+
+    pub(super) fn read_group(
+        &mut self,
+        files: &[(&str, &Info)],
+        mut sink: impl FnMut(usize, &[u8]) -> Result<()>,
+    ) -> Result<Vec<blake3::Hash>> {
+        let _scope = profile::span("small_read");
+        let q = self.query("", None);
+        let request = SmallFiles {
+            share: q.share,
+            controller: q.controller,
+            entries: files
+                .iter()
+                .map(|(name, info)| (name.to_string(), info.size, info.version.clone()))
+                .collect(),
+        };
+        // Long or heavily escaped paths fall back to independent ranges.
+        if self.job.spec.source.is_none() || encode(&request)?.len() + 256 > wire::MAX_REQUEST {
+            let mut hashes = Vec::with_capacity(files.len());
+            for (i, (path, descriptor)) in files.iter().enumerate() {
+                hashes.push(if descriptor.size == 0 {
+                    blake3::hash(&[])
+                } else {
+                    self.read(path, descriptor, 0, descriptor.size, |bytes| sink(i, bytes))?
+                });
+            }
+            return Ok(hashes);
+        }
+        let remote = self.session()?;
+        if remote.call(Request::SmallFiles { request })? != files.len() {
+            return Err(Error::Protocol);
+        }
+        let mut index = 0;
+        loop {
+            let bytes = profile::time("frame_read", || wire::read_frame(&mut remote.tls, FRAME))?;
+            if bytes.is_empty() {
+                break;
+            }
+            while files.get(index).is_some_and(|entry| entry.1.size == 0) {
+                index += 1
+            }
+            if files
+                .get(index)
+                .is_none_or(|entry| entry.1.size != bytes.len() as u64)
+            {
+                return Err(Error::Protocol);
+            }
+            sink(index, &bytes)?;
+            index += 1;
+        }
+        let trailer = wire::response(&mut remote.tls, remote.seq)?;
+        let hashes = trailer.as_array().ok_or(Error::Protocol)?;
+        if hashes.len() != files.len() || files[index..].iter().any(|entry| entry.1.size != 0) {
+            return Err(Error::Verification);
+        }
+        hashes
+            .iter()
+            .map(|v| {
+                blake3::Hash::from_hex(v.as_str().ok_or(Error::Protocol)?)
+                    .map_err(|_| Error::Protocol)
+            })
+            .collect()
+    }
+}
