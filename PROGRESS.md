@@ -1,11 +1,34 @@
 # Orbit handoff · 2027-01-01
 
-**Phase 3 in progress on the macOS sandbox.** Phase 3.1 adds transactional v3 jobs, per-item progress, authenticated ownership records, control replay protection and startup recovery under the node lease. New migration and queue tests passed with the original default suite (37 passing). Phase 3.2 adds a leased worker pool, local resumable copy, storage reservation, bounded hashing, durable progress and no-replace publication. Six queue/recovery tests and strict Clippy pass. A disposable CLI run copied and verified 1,456,789 bytes. Phase 3.3 adds authenticated, bounded range pulls, remote submit/control and local route pins. The debug loopback lab passed upload, download, grant isolation, downgrade and restart checks. Keep the Phase 2 one-shot command capped. Phase 3.4 verified actual controller CLI and node termination (8 MiB B→C, zero bytes through A), both endpoint restarts, remote controls and live peer revocation. Run `python3 -B scripts/three_nodes.py --extended` after a release build. Phase 3.5 implements 64-name pages, identity-bound directories, conflict policy, partial retry and portable-name checks. Nine job tests pass, plus release loopback smoke copies of 50 files and a mixed tree. Phase 3.6a verifies the release recovery and three-node scripts, profiles persistent requests, and measures bounded local/download copies up to 1 GiB. Serving profiles switch to WAL with FULL sync. The 50-file smoke run went from 6.69 s to 2.90 s before combining preparation writes. The default 1,000-file benchmark took 44.84 s. Phase 3.6b verified 10,000 generated files (487.83 s). Missing source versions and parent stamps now fail closed, and retry checks the active queue limits. The 49 default tests and 5 opt-in network tests pass, including a sparse tail beyond 4 GiB and a late rename collision. Next repeat release labs and finish the handoff. Phase 2 notes below are historical. See [roadmap](docs/ROADMAP.md), [design brief](docs/DESIGN-BRIEF.md) and [security](docs/SECURITY.md).
+**Phase 3 complete for the macOS sandbox and loopback. Next is Phase 3C, cross-platform compatibility validation.** Start with a Linux build and generated fixture suite. Follow with native Windows handle, reparse, metadata and publication checks. No production data or hardware test is authorized by this milestone. Phase 3D is the preserved [Impeccable brief](docs/DESIGN-BRIEF.md). Phase 4 is the production desktop frontend and local IPC. See the [roadmap](docs/ROADMAP.md).
 
-- Baseline b26e378 tagged phase-1 includes Phase 0. Phase 2.1 832995c profiles, credentials and v2 catalog. 2.2 9f4e4a9 pairing and mutual TLS. 2.3 73ccdbd per-peer remote reads. 2.4 838afbf opt-in private IPv4 and mDNS. 2.5 4f2f321 recovery checks and release benchmark. Phase checkpoint tags stay local.
-- Apple M2 Pro 16 GiB, macOS 27.0.1, Xcode 27.3, CMake 4.0.3, Flutter 3.44.6, Dart 3.12.2. Use `source scripts/env.sh` for ignored workspace Rust 1.101.0. Run `./scripts/check.sh`, `cargo test --workspace --locked -- --ignored` and `python3 scripts/bench_nodes.py`. [Two-node walkthrough](docs/TWO-NODES.md) verified against the release binary.
-- `crates/orbit-core` owns the SQLite catalog, native read-only mount snapshots, portable volume markers, generated roots, directory cursors, copy staging, identity and peer sessions. `crates/orbit-cli` owns commands and process lifecycle. No installed services. Schema v1 migrates to v2 on open. The v1 binary cannot reopen an upgraded catalog.
-- [Direct Rustls TLS 1.3](docs/decisions/003-direct-tls.md) with full fingerprint comparison, no public CA or account, explicit [bilateral approval](docs/decisions/004-identity.md). Per-device grants start empty. Revocation invalidates pairing IDs and grants. No remote write commands. Single-file downloads are limited to 64 MiB and verified before no-overwrite publication.
-- Format, strict Clippy and release build passed. 35 default tests and 5 opt-in tests passed. Three repeated network suites left no Orbit processes. Populated v1 migration, real process restarts, active revocation, interrupted pairing and three-peer isolation passed. Live Keychain, multicast, physical LAN, reboot, Windows/Linux/mobile and real removable storage remain unverified. No personal credentials used.
-- [Measurements](docs/TESTING.md) include 20.832 ms listener startup, 37.681 ms fresh CLI ping, 37.587 ms first 100 of 10k entries and 329.04 MiB/s verified 64 MiB download on loopback. Local storage harness peak RSS increased. Repeat profiling before assigning cause.
-- Phase 3 should first define job ownership, idempotency keys, durable acceptance and crash states. Add bounded checkpointed streaming, source and grant revalidation, recovery after process kill, conflict handling and explicit cancellation. No automatic source deletion. Keep physical credential and LAN checks as separate opt-in gates. No current hardware purchase or manual action required.
+## What to run
+
+```sh
+source scripts/env.sh
+./scripts/check.sh
+cargo test --workspace --locked -- --ignored
+python3 -B scripts/three_nodes.py --extended
+python3 -B scripts/recovery.py
+```
+
+- The destination owns and executes every durable copy under one profile lease. V3 preserves existing identities and grants. Starting a server enables WAL. **Review prior write grants** before starting upgraded nodes. Only private generated slots are supported. [Commands and recovery](docs/TRANSFERS.md) · [decision](docs/decisions/005-transfers.md) · [security](docs/SECURITY.md)
+- 49 default and 5 opt-in Rust tests passed. Format, strict Clippy and release builds passed. Two final consecutive network and process lab runs passed. A watched an 8 MiB B-to-C transfer, then its CLI and node were killed. The providers finished independently. A sent and received zero payload bytes and recovered status on reconnect.
+- [Results](docs/PHASE-3-RESULTS.md) include 1 GiB verified local and remote copies, 10,000 files, five checkpoint sizes, two concurrency levels and fresh versus persistent TLS costs. The 4 MiB default bounds usual replay. Sync overhead, prefix rehash and rescanning wide directories are significant. Small files reached about 20–22/s. The legacy one-shot download retains its separate 64 MiB cap.
+- Tests used a MacBook Pro M2 Pro, 16 GiB, macOS 27.0.1, workspace Rust 1.101.0. No personal data, real keys or physical storage writes. Reboot, power loss, live Keychain, multicast, actual LAN, Linux, Windows, mobile, native removable media and archive scale remain unverified. Stages can consume space after failure or cancellation. There is no automatic source deletion or job-stage garbage collection.
+
+## Local milestones
+
+| Phase | Commit | Delivered |
+| --- | --- | --- |
+| 0–1 | `b26e378` · phase-1 | Storage, markers, catalog, verified one-shot copy |
+| 2 | `7309007` · phase-2 | Durable identities, bilateral trust, Rustls, browsing and one-shot remote reads |
+| 3.1 | `1f18c05` | V3 jobs, scoped controls and recovery intents |
+| 3.2 | `486b4a5` | Worker pool, space reservations, checkpoints and publication |
+| 3.3 | `16f0ef8` | Authorized remote control, uploads, downloads and ranges |
+| 3.4 | `b03a967` | Independent controller and endpoint failure proof |
+| 3.5 | `7de9ce5` | Incremental trees, conflicts and partial retry |
+| 3.6a | `6f0f813` | WAL, preparation transactions, recovery and measurement labs |
+| 3.6b | `8f7cff5` | Provenance checks, retry quotas, rename and large-offset tests |
+
+The phase-3 checkpoint includes the walkthrough, verification record and CLI help. All commits and annotated tags remain local.

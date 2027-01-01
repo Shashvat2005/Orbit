@@ -32,14 +32,18 @@ pub enum Action {
         from: String,
         to_share: ShareId,
         to: String,
+        /// Paired source fingerprint. Omit for a source on the destination host.
         #[arg(long)]
         source: Option<String>,
+        /// Job UUID. Supply one before sending to enable replay after a lost reply.
         #[arg(long, default_value = "")]
         id: String,
         #[arg(long, value_enum, default_value = "fail")]
         policy: Policy,
+        /// Payload bytes per second. Zero disables pacing.
         #[arg(long, default_value_t = 0)]
         rate: u64,
+        /// Durable interval in KiB, from 256 to 16384.
         #[arg(long, default_value_t = 4096)]
         checkpoint_kib: u32,
     },
@@ -53,9 +57,9 @@ pub enum Action {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    Inspect {
-        id: String,
-    },
+    /// Show progress, execution state and any recovery reason.
+    Inspect { id: String },
+    /// Show up to eight entries and their individual outcomes.
     Items {
         id: String,
         #[arg(long, default_value_t = 0)]
@@ -67,27 +71,35 @@ pub enum Action {
         #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u64).range(250..))]
         interval_ms: u64,
     },
+    /// Request a safe stop and preserve the durable prefix.
     Pause {
         id: String,
+        /// Control UUID. Reuse only when replaying this request.
         #[arg(long, default_value = "")]
         request_id: String,
     },
+    /// Continue a paused job or resolve a naming conflict.
     Resume {
         id: String,
         #[arg(long, value_enum)]
         policy: Option<Policy>,
+        /// Control UUID. Reuse only when replaying this request.
         #[arg(long, default_value = "")]
         request_id: String,
     },
+    /// Retry failed work while preserving completed entries.
     Retry {
         id: String,
         #[arg(long, value_enum)]
         policy: Option<Policy>,
+        /// Control UUID. Reuse only when replaying this request.
         #[arg(long, default_value = "")]
         request_id: String,
     },
+    /// Permanently stop the job and retain its private stages.
     Cancel {
         id: String,
+        /// Control UUID. Reuse only when replaying this request.
         #[arg(long, default_value = "")]
         request_id: String,
     },

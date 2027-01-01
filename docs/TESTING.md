@@ -13,6 +13,25 @@ cargo build --locked --release --example storage_bench
 
 The check script runs format verification, strict workspace Clippy over all targets, workspace tests and a release build. The separate opt-in TLS tests bind 127.0.0.1 on an ephemeral port and use independent temporary catalogs in one process. They neither install trust roots nor persist credentials. All filesystem fixtures are generated inside temporary homes. Only the macOS mount table is read outside these fixtures for native enumeration.
 
+## Phase 3 · macOS sandbox and loopback
+
+Run the gate above, then these release labs. The automation uses system Python 3, a private temporary HOME, generated slots and the disposable credential adapter. The latency instrumentation requires the test store. The normal Rust test suite never starts a listener.
+
+```sh
+python3 -B scripts/three_nodes.py --extended
+python3 -B scripts/recovery.py
+cargo build --locked --release -p orbit-core --example latency
+python3 -B scripts/latency.py
+python3 -B scripts/bench_transfers.py --quick
+python3 -B scripts/bench_transfers.py
+# Separate longer small-file workload
+python3 -B scripts/bench_transfers.py --many-only
+```
+
+The transfer benchmark checks for 10 GiB of free space. The standard run uses files up to 1 GiB and checks each generated target before removing the sample. The longer directory run can take several minutes. See [performance, failure coverage and limitations](PHASE-3-RESULTS.md) and the [three-node walkthrough](TRANSFERS.md).
+
+The final gate passed 49 default tests and 5 opt-in tests. The 14 new Rust tests cover v2 upgrade, replay, authorization and recovery boundaries. The five prior opt-in tests and both new process labs passed twice in succession on the final release candidate. The separate harness assertions are excluded from the Rust total.
+
 ## Phase 2 · Apple M2 Pro, 16 GiB, macOS 27.0.1, Rust 1.101.0
 
 35 default tests and 5 opt-in tests passed. The five network tests ran three consecutive times with no residual Orbit processes detected. The original two TLS probes are joined by three integration tests using independent CLI processes, named disposable profiles and ephemeral loopback ports. The release [walkthrough](TWO-NODES.md) also passed.

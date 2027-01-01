@@ -1,6 +1,6 @@
 # Orbit
 
-Orbit is a local-first personal storage network in development. Phase 2 supports **paired, read-only access to generated sandbox storage** on macOS. A foreground node can serve authorized profiles on loopback or an explicitly selected private IPv4 address. No background service is installed.
+Orbit is a local-first personal storage network in development. Phase 3 supports **persistent, verified copies between generated sandbox shares** on macOS. Keep personal data and physical drives out of this prototype. A foreground node can serve authorized profiles on loopback or an explicitly selected private IPv4 address. No background service is installed.
 
 Start with the [two-node walkthrough](docs/TWO-NODES.md). It creates disposable profiles, pairs them, verifies a download, revokes trust and cleans up. No Keychain or LAN access is needed.
 
@@ -21,11 +21,24 @@ Commands create a private `$HOME/.orbit-dev` catalog on the Mac's data filesyste
 
 ## Profiles and credentials
 
-Without a profile the original catalog stays in place. Add `--profile NAME` to isolate a new catalog. The first open migrates schema v1 to v2, preserving device, volume and share records. The Phase 1 binary cannot open v2. Preserve a consistent backup before upgrading a valued development catalog.
+Without a profile the original catalog stays in place. Add `--profile NAME` to isolate a new catalog. Opening a catalog upgrades v1 or v2 to v3 and retains existing identities, shares, pairing records and grants. Earlier binaries reject v3. Starting a node enables SQLite WAL for its profile. Review any prior peer write grants before starting it. Those grants now authorize incoming copy jobs. Preserve a consistent backup before upgrading a valued development catalog.
 
 Creating real credentials requires explicit `device init --keychain` on macOS. `--test-store` selects disposable plaintext files only under an isolated temporary home. Never use those test keys for valuable data. See [identity and pairing](docs/decisions/004-identity.md).
 
-## Try a local copy
+## Try persistent transfers
+
+```sh
+source scripts/env.sh
+cargo build --release --locked
+python3 -B scripts/three_nodes.py --extended
+python3 -B scripts/recovery.py
+```
+
+The first script creates three independent loopback nodes, pairs and grants them, starts a B-to-C copy from A, kills A and checks the completed bytes after reconnecting. The second exercises local pause, volume substitution, corruption and cancellation. Both clean up disposable homes.
+
+`orbit transfers submit FROM_SHARE FROM_PATH TO_SHARE TO_PATH` queues a copy on the destination. Its `node start` process executes it and recovers pending jobs after restart. Use `transfers inspect ID`, `watch ID`, `pause ID`, `resume ID`, `retry ID` and `cancel ID` at the owner. A successful submit confirms queue acceptance. Check completion separately. See [transfer commands and recovery](docs/TRANSFERS.md) and [release measurements](docs/PHASE-3-RESULTS.md).
+
+## Try a one-shot local copy
 
 Run once with a fresh slot name. The following shell session uses Python 3 only to read the JSON IDs. All data stays inside Orbit's private sandbox.
 
