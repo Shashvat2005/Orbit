@@ -41,6 +41,7 @@ struct Range {
 }
 
 fn open(e: &Engine, q: &Query) -> Result<File> {
+    let _scope = profile::span("source_open");
     let parts = fs::components(Path::new(&q.path))?;
     let root = e.root(q.share, false)?;
     let Some((name, dirs)) = parts.split_last() else {
@@ -64,6 +65,7 @@ fn open(e: &Engine, q: &Query) -> Result<File> {
 }
 
 fn info(file: &File, grant: &str) -> Result<Info> {
+    let _scope = profile::span("snapshot");
     let snap = Snapshot::of(file)?;
     let version = blake3::hash(encode(&(&snap, grant))?.as_bytes())
         .to_hex()
@@ -102,8 +104,11 @@ fn stream(
     let mut digest = blake3::Hasher::new();
     while left > 0 {
         let n = left.min(FRAME as u64) as usize;
-        file.read_exact(&mut buf[..n]).map_err(|_| Error::Changed)?;
-        digest.update(&buf[..n]);
+        profile::time("source_read", || file.read_exact(&mut buf[..n]))
+            .map_err(|_| Error::Changed)?;
+        profile::time("source_hash", || {
+            digest.update(&buf[..n]);
+        });
         sink(&buf[..n])?;
         left -= n as u64;
     }
@@ -115,6 +120,7 @@ fn stream(
 
 impl Engine {
     fn source_grant(&self, peer: (&str, &str), query: &Query) -> Result<String> {
+        let _scope = profile::span("source_auth");
         let mut grant = self.grant_stamp(peer.0, peer.1, query.share, false)?;
         if let Some(actor) = &query.controller {
             grant.push_str(&self.grant_stamp(actor, &self.pairing(actor)?, query.share, false)?);
@@ -128,6 +134,7 @@ impl Engine {
         peer: (&str, &str),
         q: Query,
     ) -> Result<()> {
+        let _scope = profile::span("request");
         let prepare = || {
             let grant = self.source_grant(peer, &q)?;
             let file = open(self, &q)?;
@@ -162,7 +169,7 @@ impl Engine {
             if self.source_grant(peer, &q)? != grant {
                 return Err(Error::Denied);
             }
-            wire::frame(&mut *tls, data, FRAME)?;
+            profile::time("frame_write", || wire::frame(&mut *tls, data, FRAME))?;
             sent += data.len() as i64;
             Ok(())
         })
@@ -175,8 +182,9 @@ impl Engine {
             }
             Ok(json!({"digest":digest.to_hex().as_str()}))
         });
-        self.conn
-            .execute("UPDATE traffic SET sent=sent+?", [sent])?;
+        profile::time("traffic_commit", || {
+            self.conn.execute("UPDATE traffic SET sent=sent+?", [sent])
+        })?;
         wire::frame(&mut *tls, &[], FRAME)?;
         wire::reply(tls, seq, result)
     }
@@ -238,6 +246,7 @@ impl<'a> Origin<'a> {
                 )
                 .optional()?
                 .ok_or(Error::Network)?;
+            let _connect = profile::span("connect");
             self.session = Some((
                 self.e
                     .remote(peer, addr.parse().map_err(|_| Error::Schema)?, lan)?,
@@ -251,6 +260,7 @@ impl<'a> Origin<'a> {
             .ok_or(Error::Network)
     }
     pub fn inspect(&mut self, src: &str) -> Result<Info> {
+        let _scope = profile::span("inspect");
         let query = self.query(src, None);
         if self.job.spec.source.is_none() {
             return info(&open(self.e, &query)?, "");
@@ -264,6 +274,7 @@ impl<'a> Origin<'a> {
     }
 
     pub fn page(&mut self, src: &str, offset: u32, before: &Info) -> Result<Batch> {
+        let _scope = profile::span("list_page");
         let mut query = self.query(src, None);
         query.page = Some(offset);
         if self.job.spec.source.is_none() {
@@ -294,6 +305,7 @@ impl<'a> Origin<'a> {
         count: u64,
         mut sink: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<blake3::Hash> {
+        let _scope = profile::span("range");
         let range = Range {
             offset,
             count,
@@ -310,7 +322,7 @@ impl<'a> Origin<'a> {
         }
         let mut left = count;
         loop {
-            let block = wire::read_frame(&mut peer.tls, FRAME)?;
+            let block = profile::time("frame_read", || wire::read_frame(&mut peer.tls, FRAME))?;
             if block.is_empty() {
                 break;
             }
@@ -340,6 +352,7 @@ pub(super) struct Batch {
 // Stateless resumption trades repeated reads of directory entries for a bounded
 // cursor. Compare the ordered prefix as well as the directory version.
 fn listing(dir: &File, offset: u32) -> Result<Batch> {
+    let _scope = profile::span("enumerate");
     if offset > 250000 || !dir.metadata()?.is_dir() {
         return Err(Error::Limit);
     }

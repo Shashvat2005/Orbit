@@ -44,6 +44,7 @@ pub(super) struct Run<'a> {
 }
 impl Run<'_> {
     pub fn check(&self) -> Result<()> {
+        let _scope = profile::span("control_poll");
         if self.stop.load(Ordering::Acquire)
             || self.e.conn.query_row(
                 "SELECT intent IS NOT NULL FROM jobs WHERE id=?",
@@ -60,6 +61,7 @@ impl Run<'_> {
         self.next_in(&["publishing", "queued", "listing"])
     }
     pub(super) fn next_in(&self, states: &[&str]) -> Result<Option<Item>> {
+        let _scope = profile::span("queue_lookup");
         for state in states {
             let item = self
                 .e
@@ -129,6 +131,7 @@ impl Run<'_> {
     }
 
     fn settle(&self, result: &Result<()>) -> Result<()> {
+        let _scope = profile::span("settle");
         let id = &self.job.spec.id;
         let tx = self.e.writer()?;
         let (intent, retries, failed, done): (Option<String>, i64, i64, i64) = tx.query_row(
@@ -176,7 +179,7 @@ impl Run<'_> {
         tx.execute("UPDATE jobs SET state=?,reason=?,intent=NULL,speed=0,reserved=0,retries=retries+(?>0),
             due=CASE WHEN ?>0 THEN unixepoch()+? ELSE 0 END, updated=unixepoch(),current_item=NULL WHERE id=?",
             params![state,reason,delay,delay,delay,id])?;
-        tx.commit()?;
+        profile::time("job_commit", || tx.commit())?;
         Ok(())
     }
 }
@@ -207,14 +210,16 @@ impl Engine {
         }
         let job = self.job(&id, None)?;
         tx.execute("UPDATE jobs SET state='running',attempts=attempts+1,updated=unixepoch(),due=0,reason=NULL WHERE id=?",[id])?;
-        tx.commit()?;
+        profile::time("job_commit", || tx.commit())?;
         Ok(Some(job))
     }
 
     pub(super) fn execute_next(&self, stop: &AtomicBool) -> Result<bool> {
+        let mut report = profile::Report::new(self.test_store);
         let Some(job) = self.claim()? else {
             return Ok(false);
         };
+        report.job = Some(job.spec.id.clone());
         let run = Run {
             e: self,
             job: &job,

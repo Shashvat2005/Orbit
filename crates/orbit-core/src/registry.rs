@@ -240,6 +240,7 @@ impl Engine {
 
     // Hold only across bounded mutations or final publication. Never hold during streaming.
     pub(crate) fn writer(&self) -> Result<Transaction<'_>> {
+        let _scope = crate::jobs::profile::span("writer_lock");
         Ok(Transaction::new_unchecked(
             &self.conn,
             TransactionBehavior::Immediate,

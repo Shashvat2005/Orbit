@@ -107,6 +107,7 @@ impl Engine {
     }
 
     fn grant_stamp(&self, fp: &str, epoch: &str, share: ShareId, write: bool) -> Result<String> {
+        let _scope = profile::span("grant");
         self.conn
             .query_row(
                 "SELECT revision FROM grants JOIN peers USING(fingerprint)
@@ -136,6 +137,7 @@ impl Engine {
     }
 
     fn revalidate(&self, job: &Job) -> Result<()> {
+        let _scope = profile::span("authorization");
         if self.device_id()?.to_string() != job.owner
             || self.authority(&job.spec, job.caller())? != job.authority
         {
@@ -502,6 +504,7 @@ mod tests {
 }
 
 pub(crate) mod origin;
+pub(crate) mod profile;
 #[cfg(test)]
 mod recovery;
 mod scheduler;

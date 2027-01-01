@@ -165,6 +165,7 @@ impl Engine {
     }
 
     fn handle(&self, stream: &mut Incoming, leaf: &[u8]) -> Result<()> {
+        let _stats = crate::jobs::profile::Report::new(self.test_store);
         let start = Instant::now();
         let fp = fingerprint(leaf);
         let epoch = match wire::request(&mut *stream, 1)? {

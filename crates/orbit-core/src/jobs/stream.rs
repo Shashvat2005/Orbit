@@ -42,6 +42,7 @@ fn leaf(path: &str) -> Result<&OsStr> {
 
 impl Run<'_> {
     fn parent(&self, item: &Item) -> Result<File> {
+        let _scope = profile::span("parent");
         let parts = fs::components(Path::new(&item.dst))?;
         let (_, dirs) = parts.split_last().ok_or(Error::InvalidPath)?;
         let parent = fs::descend(self.e.root(self.job.spec.to_share, true)?, dirs)?;
@@ -54,6 +55,7 @@ impl Run<'_> {
     }
 
     fn choose_target(&self, item: &mut Item, parent: &File) -> Result<()> {
+        let _scope = profile::span("conflict");
         let name = leaf(&item.dst)?;
         if !exists(parent, name)? {
             return Ok(());
@@ -96,8 +98,10 @@ impl Run<'_> {
                 self.check()?
             }
             let n = left.min(FRAME as u64) as usize;
-            file.read_exact(&mut buf[..n])?;
-            hash.update(&buf[..n]);
+            profile::time("verify_read", || file.read_exact(&mut buf[..n]))?;
+            profile::time("verify_hash", || {
+                hash.update(&buf[..n]);
+            });
             left -= n as u64;
         }
         Ok(hash)
@@ -106,6 +110,7 @@ impl Run<'_> {
     // Caller holds the immediate transaction across the capacity check and
     // reservation. No streaming, prefix hashing or network I/O under this lock.
     fn reserve(&self, remaining: u64, item: &Item) -> Result<()> {
+        let _scope = profile::span("reserve");
         let tx = &self.e.conn;
         let other: i64 = tx.query_row(
             "SELECT coalesce(sum(reserved),0) FROM jobs WHERE id<>?",
@@ -125,6 +130,7 @@ impl Run<'_> {
     }
 
     fn stage(&self, item: &mut Item) -> Result<(File, blake3::Hasher)> {
+        let _scope = profile::span("stage");
         if let Some(binding) = &item.binding {
             let path = stage_name(binding)?;
             if exists(&self.e.staging, path.as_ref())? {
@@ -143,7 +149,7 @@ impl Run<'_> {
                 // positively identified private stage can be truncated.
                 file.set_len(0)?;
                 file.rewind()?;
-                file.sync_all()?;
+                profile::time("file_sync", || file.sync_all())?;
                 self.reset_prefix(item)?;
                 return Ok((file, blake3::Hasher::new()));
             }
@@ -151,8 +157,10 @@ impl Run<'_> {
         // A new random name avoids adopting or removing an orphan if the
         // process died before saving the inode binding.
         let name = uuid("")?;
-        let file = fs::create(&self.e.staging, name.as_ref())?;
-        self.e.staging.sync_all()?;
+        let file = profile::time("create_stage", || {
+            fs::create(&self.e.staging, name.as_ref())
+        })?;
+        profile::time("dir_sync", || self.e.staging.sync_all())?;
         item.binding = Some(format!("{name}/{}", fs::binding(&file)?));
         self.reset_prefix(item)?;
         Ok((file, blake3::Hasher::new()))
@@ -191,14 +199,14 @@ impl Run<'_> {
             self.record_source(item, info)?;
             self.reserve(info.size, item)?;
             let stage = self.stage(item)?;
-            tx.commit()?;
+            profile::time("prepare_commit", || tx.commit())?;
             stage
         } else {
             let stage = self.stage(item)?;
             let tx = self.e.writer()?;
             self.record_source(item, info)?;
             self.reserve(info.size - item.offset, item)?;
-            tx.commit()?;
+            profile::time("prepare_commit", || tx.commit())?;
             stage
         };
         let start = Instant::now();
@@ -218,8 +226,10 @@ impl Run<'_> {
             let mut written = 0_i64;
             let source = origin.read(&item.src, info, item.offset, count, |data| {
                 read += data.len() as i64;
-                file.write_all(data)?;
-                hash.update(data);
+                profile::time("stage_write", || file.write_all(data))?;
+                profile::time("prefix_hash", || {
+                    hash.update(data);
+                });
                 written += data.len() as i64;
                 Ok(())
             });
@@ -233,7 +243,7 @@ impl Run<'_> {
                     params![read,network,written,self.job.spec.id])?;
             }
             let digest = source?;
-            file.sync_all()?;
+            profile::time("file_sync", || file.sync_all())?;
             if self.hash(&mut file, item.offset, count)?.finalize() != digest {
                 return Err(Error::Verification);
             }
@@ -254,7 +264,7 @@ impl Run<'_> {
             )?;
             tx.execute("UPDATE jobs SET reserved=?,read_bytes=read_bytes+?,network_received=network_received+?,written=written+?,speed=?,retries=0 WHERE id=?",
                 params![(info.size-item.offset) as i64,read,network,written,speed,self.job.spec.id])?;
-            tx.commit()?;
+            profile::time("checkpoint_commit", || tx.commit())?;
             self.pace(start, bytes)?;
         }
         let digest = hash.finalize();
@@ -268,11 +278,13 @@ impl Run<'_> {
         {
             file.set_modified(t)?;
         }
-        file.sync_all()?;
-        self.e.conn.execute(
+        profile::time("file_sync", || file.sync_all())?;
+        profile::time("intent_commit", || {
+            self.e.conn.execute(
             "UPDATE transfer_items SET state='publishing',digest=?,updated=unixepoch() WHERE id=?",
             params![digest.to_hex().as_str(), item.id],
-        )?;
+        )
+        })?;
         if origin.inspect(&item.src)? != *info {
             return Err(Error::Changed);
         }
@@ -280,6 +292,7 @@ impl Run<'_> {
     }
 
     pub(super) fn publish(&self, item: &Item) -> Result<()> {
+        let _scope = profile::span("publish");
         let binding = item.binding.as_deref().ok_or(Error::Schema)?;
         let stage = stage_name(binding)?;
         let tx = self.e.writer()?;
@@ -290,6 +303,7 @@ impl Run<'_> {
         } else {
             matches_binding(&fs::regular(&self.e.staging, stage.as_ref())?, binding)?;
         }
+        let _rename = profile::span("rename");
         sys::renameat_with(
             &self.e.staging,
             stage,
@@ -297,15 +311,15 @@ impl Run<'_> {
             leaf(&item.dst)?,
             RenameFlags::NOREPLACE,
         )?;
+        drop(_rename);
         self.finish(item, &parent)?;
-        tx.commit()?;
+        profile::time("finish_commit", || tx.commit())?;
         Ok(())
     }
 
     fn finish(&self, item: &Item, parent: &File) -> Result<()> {
-        parent
-            .sync_all()
-            .and_then(|()| self.e.staging.sync_all())
+        profile::time("dir_sync", || parent.sync_all())
+            .and_then(|()| profile::time("dir_sync", || self.e.staging.sync_all()))
             .map_err(|_| Error::Published)?;
         self.e.conn.execute(
             "UPDATE transfer_items SET state=CASE WHEN directory THEN 'listing' ELSE 'completed' END,updated=unixepoch() WHERE id=?",
@@ -350,6 +364,7 @@ impl Run<'_> {
     }
 
     fn record_source(&self, item: &Item, info: &Info) -> Result<()> {
+        let _scope = profile::span("record_source");
         if item.version.is_none() {
             self.e.conn.execute(
                 "UPDATE transfer_items SET size=?,version=?,parent=?,directory=? WHERE id=?",
@@ -464,13 +479,14 @@ impl Run<'_> {
         origin: &mut Origin<'_>,
         before: &Info,
     ) -> Result<()> {
+        let _scope = profile::span("directory");
         self.check_recursion(item)?;
         if item.binding.is_none() {
             self.choose_target(item, parent)?;
             let name = uuid("")?;
-            let dir = fs::create_dir(&self.e.staging, &name)?;
+            let dir = profile::time("create_dir", || fs::create_dir(&self.e.staging, &name))?;
             let binding = format!("{name}/{}", fs::binding(&dir)?);
-            self.e.staging.sync_all()?;
+            profile::time("dir_sync", || self.e.staging.sync_all())?;
             self.e.conn.execute(
                 "UPDATE transfer_items SET state='publishing',binding=? WHERE id=?",
                 params![binding, item.id],
@@ -524,7 +540,7 @@ impl Run<'_> {
         let state = if batch.more { "listing" } else { "completed" };
         tx.execute("UPDATE transfer_items SET cursor=cursor+?,digest=?,state=?,updated=unixepoch() WHERE id=?",
             params![batch.names.len() as i64,batch.digest,state,item.id])?;
-        tx.commit()?;
+        profile::time("page_commit", || tx.commit())?;
         Ok(())
     }
 }

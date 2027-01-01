@@ -1,6 +1,8 @@
 # Orbit handoff · 2027-01-01
 
-**Phase 3 complete for the macOS sandbox and loopback. Next is Phase 3C, cross-platform compatibility validation.** Start with a Linux build and generated fixture suite. Follow with native Windows handle, reparse, metadata and publication checks. No production data or hardware test is authorized by this milestone. Phase 3D is the preserved [Impeccable brief](docs/DESIGN-BRIEF.md). Phase 4 is the production desktop frontend and local IPC. See the [roadmap](docs/ROADMAP.md).
+**Phase 3P in progress.** Phase 3P.1 reproduced 45.54 s for 1,000 historical small files at d543f72. For 100 x 1 KiB downloads, 4.97 s engine wall included 1.27 s directory sync, 0.83 s file sync and 1.73 s in four publisher commit paths per file. Two TLS sessions served 305 requests. Source traffic persistence overlapped receiver wait. Next group small-file persistence with crash reconciliation. Run `python3 -B scripts/perf_suite.py --mode download --count 100 --repeat 3` after building release. The user authorized GitHub pushes for this milestone.
+
+**Phase 3 complete for the macOS sandbox and loopback. Phase 3C follows performance engineering.** Start with a Linux build and generated fixture suite. Follow with native Windows handle, reparse, metadata and publication checks. No production data or hardware test is authorized by this milestone. Phase 3D is the preserved [Impeccable brief](docs/DESIGN-BRIEF.md). Phase 4 is the production desktop frontend and local IPC. See the [roadmap](docs/ROADMAP.md).
 
 ## What to run
 
