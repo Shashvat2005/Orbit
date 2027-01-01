@@ -387,3 +387,113 @@ fn catalog_follows_volume_not_slot_and_rejects_ambiguous_markers() -> Result<()>
     assert_eq!(row["file_state"], "ambiguous");
     Ok(())
 }
+
+#[test]
+fn verification_keeps_expected_content_and_separates_stale_from_offline() -> Result<()> {
+    let lab = Lab::new()?;
+    let stop = AtomicBool::new(false);
+    let digest = blake3::hash(b"good").to_hex().to_string();
+    disk::write(lab.roots[0].join("src"), b"good")?;
+    for n in 0..2 {
+        let spec = lab.submit(0, n, "src", "out", Conflict::Fail)?;
+        lab.run(&spec.id)?;
+    }
+    let initial = lab.e.catalog_stats(None)?;
+    assert_eq!(initial["logical_bytes"], 8);
+    assert_eq!(initial["multiple_volumes"], 1);
+    assert_eq!(initial["pending_verification"], 2);
+    let report = lab
+        .e
+        .verify_catalog(VerifySelection::Content(digest.clone()), &stop, |_| {})?;
+    assert_eq!(report["outcomes"]["verified"], 2);
+    assert_eq!(lab.e.catalog_stats(None)?["pending_verification"], 0);
+    disk::write(lab.roots[1].join("out"), b"edit")?;
+    let selected = VerifySelection::Share(lab.shares[1]);
+    let report = lab.e.verify_catalog(selected.clone(), &stop, |_| {})?;
+    assert_eq!(report["outcomes"]["changed"], 1);
+    let q = CatalogPage {
+        share: Some(lab.shares[1]),
+        ..Default::default()
+    };
+    assert_eq!(
+        lab.e.catalog_locate(&digest, q)?["locations"][0]["last_result"],
+        "changed"
+    );
+    assert!(lab.e.catalog_duplicates(0, Default::default())?["groups"][0].is_null());
+    let slot = lab.roots[1].parent().ok_or(Error::Schema)?;
+    let away = lab._home.path().join("away");
+    disk::rename(slot, &away)?;
+    assert_eq!(
+        lab.e.verify_catalog(selected.clone(), &stop, |_| {})?["outcomes"]["offline"],
+        1
+    );
+    let stale = lab.e.catalog_stats(None)?;
+    for key in ["offline", "changed", "single_location"] {
+        assert_eq!(stale[key], 1)
+    }
+    assert_eq!(stale["redundant_logical_bytes"], 0);
+    assert_eq!(lab.e.catalog_stats(Some(lab.shares[0]))?["offline"], 0);
+    disk::rename(&away, slot)?;
+    disk::remove_file(lab.roots[1].join("out"))?;
+    assert_eq!(
+        lab.e.verify_catalog(selected.clone(), &stop, |_| {})?["outcomes"]["missing"],
+        1
+    );
+    assert_eq!(lab.e.catalog_stats(None)?["missing"], 1);
+    std::os::unix::fs::symlink(lab.roots[0].join("out"), lab.roots[1].join("out"))?;
+    assert_eq!(
+        lab.e.verify_catalog(selected, &stop, |_| {})?["outcomes"]["denied"],
+        1
+    );
+    assert_eq!(lab.e.catalog_stats(None)?["inaccessible"], 1);
+    Ok(())
+}
+
+#[test]
+fn integrity_cancel_mutation_and_revocation_cannot_confirm_a_digest() -> Result<()> {
+    use std::sync::atomic::Ordering;
+    let lab = Lab::new()?;
+    disk::write(lab.roots[0].join("src"), vec![7; 700_000])?;
+    let spec = lab.submit(0, 1, "src", "out", Conflict::Fail)?;
+    lab.run(&spec.id)?;
+    let item = lab.e.history(&HistoryQuery {
+        limit: 1,
+        ..Default::default()
+    })?;
+    let id = item["items"][0]["location_id"]
+        .as_str()
+        .ok_or(Error::Schema)?
+        .to_string();
+    let selected = VerifySelection::Locations(vec![id.clone(), id.clone()]);
+    let stop = AtomicBool::new(false);
+    let result = lab.e.verify_catalog(selected.clone(), &stop, |_| {
+        stop.store(true, Ordering::Relaxed)
+    });
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(lab.e.catalog_inspect(&id, Default::default())?["checked_at"].is_null());
+    stop.store(false, Ordering::Relaxed);
+    let mut once = false;
+    let result = lab.e.verify_catalog(selected.clone(), &stop, |event| {
+        if !once && event["bytes"].is_number() {
+            once = true;
+            disk::write(lab.roots[1].join("out"), vec![8; 700_000])
+                .expect("modify generated fixture");
+        }
+    })?;
+    assert_eq!(result["outcomes"]["modified_during_verification"], 1);
+    let mut second = Engine::open(lab._home.path())?;
+    let mut revoked = false;
+    let result = lab.e.verify_catalog(selected.clone(), &stop, |event| {
+        if !revoked && event["bytes"].is_number() {
+            second.revoke(lab.shares[1]).expect("revoke test share");
+            revoked = true;
+        }
+    })?;
+    assert_eq!(result["outcomes"]["superseded_or_denied"], 1);
+    assert!(matches!(
+        lab.e.verify_catalog(selected, &stop, |_| {}),
+        Err(Error::Denied)
+    ));
+    assert_eq!(lab.e.catalog_stats(None)?["known_locations"], 0);
+    Ok(())
+}

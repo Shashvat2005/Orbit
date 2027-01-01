@@ -1,6 +1,6 @@
 use crate::history::Order;
 use clap::{Args, Subcommand};
-use orbit_core::{CatalogPage, ContentLookup, Engine, Error, Result, ShareId};
+use orbit_core::{CatalogPage, ContentLookup, Engine, Error, Result, ShareId, VerifySelection};
 use serde_json::Value;
 use std::sync::{
     Arc,
@@ -33,6 +33,21 @@ impl Page {
 
 #[derive(Subcommand)]
 pub enum Action {
+    /// Aggregate authorized latest observations without opening files.
+    Stats {
+        #[arg(long)]
+        share: Option<ShareId>,
+    },
+    /// Recheck published files. Ctrl-C cancels the current page of checks.
+    #[command(group=clap::ArgGroup::new("selection").required(true).args(["locations","share","digest"]))]
+    Verify {
+        #[arg(value_name = "LOCATION")]
+        locations: Vec<String>,
+        #[arg(long)]
+        share: Option<ShareId>,
+        #[arg(long)]
+        digest: Option<String>,
+    },
     /// Show the latest publication at one location. --live checks metadata only.
     Inspect {
         id: String,
@@ -81,6 +96,26 @@ fn cancellation() -> Result<Arc<AtomicBool>> {
 
 pub fn run(e: &Engine, action: Action, json: bool) -> Result<()> {
     let result = match action {
+        Action::Stats { share } => e.catalog_stats(share)?,
+        Action::Verify {
+            locations,
+            share,
+            digest,
+        } => {
+            let selection = match (share, digest) {
+                (Some(s), _) => VerifySelection::Share(s),
+                (_, Some(d)) => VerifySelection::Content(d),
+                _ => VerifySelection::Locations(locations),
+            };
+            let mut last = None;
+            e.verify_catalog(selection, cancellation()?.as_ref(), |event| {
+                if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 250) {
+                    eprintln!("{event}");
+                    last = Some(std::time::Instant::now());
+                }
+            })?
+        }
+
         Action::Inspect { id, share, live } => e.catalog_inspect(
             &id,
             CatalogPage {

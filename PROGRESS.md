@@ -8,10 +8,10 @@
 
 - **3H.3** adds SQLite v5 job snapshots and append-only event triggers, local history list/search/inspect and an authorized job-only controller timeline. Job and item outcomes survive retries. Legacy jobs retain a single observation and no invented content identity. See `jobs/history.sql`, `history.rs` and the extended three-node lab.
 - **3H.4** adds v6 views, scoped locate/inspect/lookup and physical alias-aware duplicate estimates. Verified current grants, empty and replaced files, renamed, disconnected, wrong and cloned slots. Live probes are metadata only. Full default suite, targeted attachment test and strict Clippy passed.
+- **3H.5** adds v7 explicit streaming rechecks and SQLite statistics. Cancellation discards the unfinished batch, changes preserve expected hashes, and offline checks retain preceding decisive evidence. All 68 default tests, strict Clippy and release build passed. Finish 3H.6 before tagging.
 
 ## Remaining Phase 3H
 
-3. **3H.5 · Explicit verification and statistics.** Add bounded cancellable verification, progress, independent expected versus observed facts and stale, missing, changed, inaccessible and offline states. Expose privacy-scoped catalog commands and logical protection counts. No background scans or global remote hash queries.
 4. **3H.6 · Validation.** Cover remaining authorization, disconnect, rename, recovery, concurrency and pagination cases. Measure database, WAL, indexes, query plans and latency on generated 1k, 10k and 100k records. Compare the full release transfer matrix to `phase-3p` including 10,000 small files and larger files. Finish the docs and CLI walkthrough, run all gates and only then tag `phase-3h`.
 
 **Phase 3P complete for generated macOS sandbox storage and loopback.** [Results, methodology and replay bounds](docs/PHASE-3P-RESULTS.md) · [Operations](docs/TRANSFERS.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md)

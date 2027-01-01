@@ -68,20 +68,24 @@ impl Engine {
         archive: bool,
     ) -> Result<Value> {
         let scope = page.scope(self, &mut args)?;
-        let (from, current) =
-            if archive {
-                ("catalog_observations h JOIN shares s ON s.id=h.share_id AND s.volume=h.volume_id
-              LEFT JOIN catalog_state a ON a.sequence=h.sequence","a")
-            } else {
-                ("catalog_state h", "h")
-            };
-        let sql=format!("SELECT json_object('location_id',h.location_id,'item_id',h.item_id,
+        let (from, result) = if archive {
+            (
+                "catalog_checked h",
+                "CASE WHEN EXISTS(SELECT 1 FROM catalog_publications p WHERE p.location_id=h.location_id AND p.sequence>h.sequence) THEN 'superseded' ELSE h.last_result END",
+            )
+        } else {
+            ("catalog_state h", "h.last_result")
+        };
+        let sql = format!(
+            "SELECT json_object('location_id',h.location_id,'item_id',h.item_id,
           'job_id',h.job_id,'device_id',h.owner,'volume_id',h.volume_id,'share_id',h.share_id,
           'path',cast(h.relative_path AS TEXT),'binding',h.binding,'modified_s',h.modified_s,
           'algorithm','blake3-256','digest',lower(hex(h.digest)),'bytes',h.size,
-          'published_at',h.verified_at,'last_verified',{current}.last_verified,
-          'checked_at',{current}.checked_at,'last_result',coalesce({current}.last_result,'superseded'),
-          'evidence',{current}.evidence) FROM {from} WHERE {filter}{scope} ORDER BY h.sequence {}",page.order());
+          'published_at',h.verified_at,'last_verified',h.last_verified,
+          'checked_at',h.checked_at,'last_result',{result},
+          'evidence',h.evidence) FROM {from} WHERE {filter}{scope} ORDER BY h.sequence {}",
+            page.order()
+        );
         let mut out = history::page(self, "locations", &sql, args, page.offset, page.limit)?;
         let attachments = self.volumes()?;
         let device = self.device_id()?.to_string();
