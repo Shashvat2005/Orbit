@@ -79,7 +79,9 @@ impl Run<'_> {
                             version: r.get(6)?,
                             size: r.get::<_, i64>(7)? as u64,
                             offset: r.get::<_, i64>(8)? as u64,
-                            digest: r.get(9)?,directory:r.get(10)?,cursor:r.get(11)?,
+                            digest: r.get(9)?,
+                            directory:r.get(10)?,
+                            cursor:r.get(11)?,
                         })
                     },
                 )
@@ -107,8 +109,17 @@ impl Run<'_> {
                         | Error::Verification
                 ) || (matches!(err, Error::Conflict) && self.job.policy == Conflict::Fail)
                 {
+                    let reason = match err {
+                        Error::Unsupported => {
+                            "unsupported name, permissions or entry type".to_owned()
+                        }
+                        Error::Changed => {
+                            "source version or destination binding changed".to_owned()
+                        }
+                        _ => err.to_string(),
+                    };
                     self.e.conn.execute("UPDATE transfer_items SET state='failed',reason=?,updated=unixepoch() WHERE id=?",
-                        params![err.to_string(),item.id])?;
+                        params![reason,item.id])?;
                 } else {
                     return Err(err);
                 }

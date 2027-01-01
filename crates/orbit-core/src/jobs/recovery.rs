@@ -49,13 +49,18 @@ impl Fixture {
         stage.write_all(bytes)?;
         stage.sync_all()?;
         let binding = format!("{name}/{}", fs::binding(&stage)?);
+        let job = self.e.job(&self.id, None)?;
+        let source = origin::Origin::new(&self.e, &job)?.inspect("in")?;
+        let parent = fs::binding(&disk::File::open(&self.root)?)?;
         self.e.conn.execute(
-            "UPDATE transfer_items SET binding=?,offset=?,size=?,digest=?",
+            "UPDATE transfer_items SET binding=?,offset=?,size=?,digest=?,version=?,parent=?",
             params![
                 binding,
                 amount as i64,
-                amount as i64,
-                blake3::hash(bytes).to_hex().as_str()
+                source.size as i64,
+                blake3::hash(bytes).to_hex().as_str(),
+                source.version,
+                parent
             ],
         )?;
         self.e.conn.execute("UPDATE jobs SET state='running'", [])?;
@@ -253,5 +258,134 @@ fn page_boundary_yields_to_files_and_rejects_directory_change() -> Result<()> {
         run.copy_item(&mut item, &mut origin),
         Err(Error::Changed)
     ));
+    Ok(())
+}
+
+#[test]
+fn missing_source_or_parent_stamp_cannot_adopt_old_prefix() -> Result<()> {
+    for field in ["version", "parent"] {
+        let lab = Fixture::new(b"old prefix and suffix")?;
+        lab.interrupt(10)?;
+        lab.e
+            .conn
+            .execute(&format!("UPDATE transfer_items SET {field}=NULL"), [])?;
+        disk::write(lab.root.join("in"), b"new prefix and suffix")?;
+        assert_eq!(lab.run()?["state"], "failed");
+        assert!(!lab.root.join("out").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn before_rename_resume_and_late_collision_preserve_both_files() -> Result<()> {
+    let lab = Fixture::new(b"original")?;
+    let stage = lab.interrupt(8)?;
+    lab.e
+        .conn
+        .execute("UPDATE transfer_items SET state='publishing'", [])?;
+    let item_state = lab.e.job(&lab.id, None)?;
+    let stop = AtomicBool::new(false);
+    let run = scheduler::Run {
+        e: &lab.e,
+        job: &item_state,
+        stop: &stop,
+    };
+    let item = run.next()?.ok_or(Error::Missing)?;
+    disk::write(lab.root.join("out"), b"racer")?;
+    assert!(matches!(run.publish(&item), Err(Error::Conflict)));
+    assert_eq!(disk::read(&stage)?, b"original");
+    assert_eq!(disk::read(lab.root.join("out"))?, b"racer");
+    disk::rename(lab.root.join("out"), lab.root.join("other"))?;
+    let result = lab.run()?;
+    assert_eq!(result["verified"], 8);
+    assert_eq!(result["read_bytes"], 0);
+    assert!(!stage.exists());
+    assert_eq!(disk::read(lab.root.join("out"))?, b"original");
+    Ok(())
+}
+
+#[test]
+fn permission_failure_and_reserved_names_do_not_discard_eligible_siblings() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Fixture::new(b"")?;
+    let dir = lab.root.join("in");
+    disk::remove_file(&dir)?;
+    disk::create_dir(&dir)?;
+    disk::write(dir.join("CON.txt"), b"reserved")?;
+    disk::write(dir.join("available"), b"good")?;
+    disk::write(dir.join("private"), b"secret")?;
+    disk::set_permissions(dir.join("private"), disk::Permissions::from_mode(0o000))?;
+    let denied = disk::File::open(dir.join("private")).is_err();
+    let result = lab.run()?;
+    assert_eq!(result["state"], "partial");
+    assert_eq!(result["failed_items"], 1 + u8::from(denied));
+    assert!(!lab.root.join("out/CON.txt").exists());
+    assert_eq!(disk::read(lab.root.join("out/available"))?, b"good");
+    if denied {
+        assert!(!lab.root.join("out/private").exists())
+    }
+    Ok(())
+}
+
+#[test]
+fn sparse_tail_range_uses_offsets_beyond_u32_without_streaming_holes() -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    let lab = Fixture::new(b"")?;
+    let offset = 5_u64 * 1024 * 1024 * 1024 + 17;
+    let mut file = disk::OpenOptions::new()
+        .write(true)
+        .open(lab.root.join("in"))?;
+    file.seek(SeekFrom::Start(offset))?;
+    file.write_all(b"tail")?;
+    drop(file);
+    let job = lab.e.job(&lab.id, None)?;
+    let mut origin = origin::Origin::new(&lab.e, &job)?;
+    let descriptor = origin.inspect("in")?;
+    assert_eq!(descriptor.size, offset + 4);
+    let mut tail = Vec::new();
+    let digest = origin.read("in", &descriptor, offset, 4, |data| {
+        tail.extend_from_slice(data);
+        Ok(())
+    })?;
+    assert_eq!(digest, blake3::hash(b"tail"));
+    assert_eq!(tail, b"tail");
+    assert!(matches!(
+        origin.read("in", &descriptor, u64::MAX, 2, |_| Ok(())),
+        Err(Error::Limit)
+    ));
+    assert!(matches!(
+        origin.read("in", &descriptor, 0, 16 * 1024 * 1024 + 1, |_| Ok(())),
+        Err(Error::Limit)
+    ));
+    Ok(())
+}
+
+#[test]
+fn backoff_stops_then_operator_can_retry() -> Result<()> {
+    let lab = Fixture::new(b"retry me")?;
+    let slot = lab.root.parent().ok_or(Error::Missing)?;
+    let parked = lab._home.path().join("offline");
+    disk::rename(slot, &parked)?;
+    for i in 0..8 {
+        let state = lab.run()?;
+        assert_eq!(state["state"], "waiting_storage");
+        assert_eq!(state["retries"], i + 1);
+        assert_eq!(
+            state["due"].as_i64().ok_or(Error::Schema)?
+                - state["updated"].as_i64().ok_or(Error::Schema)?,
+            1 << i.min(5)
+        );
+        lab.e.conn.execute("UPDATE jobs SET due=0", [])?;
+    }
+    assert_eq!(lab.run()?["state"], "failed");
+    disk::rename(parked, slot)?;
+    assert!(!lab.e.execute_next(&AtomicBool::new(false))?);
+    lab.e.transfer(TransferCommand::Control {
+        id: lab.id.clone(),
+        action: "retry".into(),
+        request_id: uuid("")?,
+        policy: None,
+    })?;
+    assert_eq!(lab.run()?["state"], "completed");
     Ok(())
 }

@@ -165,6 +165,18 @@ impl Engine {
         Ok(job)
     }
 
+    // Called under the same writer lock as acceptance or reactivation.
+    fn check_capacity(&self, actor: &str, insert: bool) -> Result<()> {
+        let (active,peer,total):(i64,i64,i64)=self.conn.query_row(
+            "SELECT count(*) FILTER(WHERE state NOT IN ('completed','cancelled','failed','partial')),
+             count(*) FILTER(WHERE actor=? AND state NOT IN ('completed','cancelled','failed','partial')),count(*) FROM jobs",
+            [actor], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        if active >= 64 || (!actor.is_empty() && peer >= 8) || (insert && total >= 50000) {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+
     fn accept_job(&self, mut spec: TransferSpec, caller: Caller<'_>) -> Result<String> {
         spec.id = uuid(&spec.id)?;
         let id = &spec.id;
@@ -189,13 +201,7 @@ impl Engine {
             }
             return Ok(spec.id);
         }
-        let (active,peer,total):(i64,i64,i64)=self.conn.query_row(
-            "SELECT count(*) FILTER(WHERE state NOT IN ('completed','cancelled','failed','partial')),
-             count(*) FILTER(WHERE actor=? AND state NOT IN ('completed','cancelled','failed','partial')),count(*) FROM jobs",
-            [actor], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        if active >= 64 || (caller.is_some() && peer >= 8) || total >= 50000 {
-            return Err(Error::Limit);
-        }
+        self.check_capacity(actor, true)?;
         self.conn.execute("INSERT INTO jobs(id,spec,owner,actor,epoch,authority,source,destination,policy) VALUES(?,?,?,?,?,?,?,?,?)",
             params![id,encode(&spec)?,self.device_id()?.to_string(),actor,epoch,authority,spec.source.as_deref().unwrap_or(""),spec.to_share.to_string(),encode(&spec.policy)?])?;
         self.conn.execute(
@@ -207,19 +213,30 @@ impl Engine {
 
     fn status(&self, id: &str, caller: Caller<'_>) -> Result<Value> {
         let job = self.job(id, caller)?;
+        let local = job.owner.as_str();
+        let actor = if job.actor.is_empty() {
+            local
+        } else {
+            &job.actor
+        };
         Ok(self.conn.query_row("SELECT reason,created,updated,attempts,retries,read_bytes,network_received,written,
-        checkpointed,verified,total,speed,items,completed,failed,skipped,current_item,intent,due FROM jobs WHERE id=?",[id],|r|{
+        checkpointed,verified,total,speed,items,completed,failed,skipped,current_item,intent,due,
+        EXISTS(SELECT 1 FROM transfer_items WHERE job=jobs.id AND src=? AND directory=1)
+        FROM jobs WHERE id=?",params![job.spec.from,id],|r|{
             let n=|i:usize|r.get::<_,i64>(i);
             let s=|i:usize|r.get::<_,Option<String>>(i);
             let left=n(10)?-n(8)?;
             let speed=n(11)?;
+            let tree=r.get::<_,bool>(19)?;
+            let estimate=(!tree && speed>0 && left>0).then(||(left+speed-1)/speed);
             Ok(json!({"id":id,"state":job.state,"reason":s(0)?,"created":n(1)?,"updated":n(2)?,"attempts":n(3)?,
             "retries":n(4)?,"read_bytes":n(5)?,"network_received":n(6)?,"written":n(7)?,
             "checkpointed":n(8)?,"verified":n(9)?,"total_bytes":n(10)?,"remaining_bytes":left,
-            "speed_bps":speed,"eta_seconds":(speed>0).then(||(left+speed-1)/speed),
+            "speed_bps":speed,"eta_seconds":estimate,"directory":tree,
             "items":n(12)?,"completed_items":n(13)?,"failed_items":n(14)?,"skipped_items":n(15)?,
             "current_item":s(16)?,"intent":s(17)?,"due":n(18)?,"policy":job.policy,
-            "owner":job.owner,"initiator":job.actor,"copy":job.spec}))
+            "operation":"copy","owner":local,"initiator":actor,
+            "source_host":job.spec.source.as_deref().unwrap_or(local),"destination_host":local,"copy":job.spec}))
         })?)
     }
 
@@ -284,6 +301,9 @@ impl Engine {
                         | "conflict"
                 ) =>
             {
+                if matches!(state, "failed" | "partial") {
+                    self.check_capacity(&job.actor, false)?;
+                }
                 self.conn.execute("UPDATE transfer_items SET state='queued',reason=NULL WHERE job=? AND state='failed'",[id])?;
                 "queued"
             }
@@ -348,11 +368,15 @@ impl Engine {
             }
             Items { id, offset } => {
                 self.job(&id, caller)?;
-                let mut stmt=tx.prepare("SELECT id,src,dst,state,reason,size,offset,directory,updated FROM transfer_items
-                WHERE job=? ORDER BY rowid LIMIT 8 OFFSET ?")?;
+                let mut stmt = tx.prepare(
+                    "SELECT id,src,dst,state,reason,size,offset,directory,updated,
+                    CASE WHEN state='completed' THEN size ELSE 0 END FROM transfer_items
+                WHERE job=? ORDER BY rowid LIMIT 8 OFFSET ?",
+                )?;
                 let rows=stmt.query_map(params![id,offset],|r|Ok(json!({"id":r.get::<_,String>(0)?,"from":r.get::<_,String>(1)?,
                     "to":r.get::<_,String>(2)?,"state":r.get::<_,String>(3)?,"reason":r.get::<_,Option<String>>(4)?,
-                    "total_bytes":r.get::<_,i64>(5)?,"checkpointed":r.get::<_,i64>(6)?,"directory":r.get::<_,bool>(7)?,"updated":r.get::<_,i64>(8)?})))?;
+                    "total_bytes":r.get::<_,i64>(5)?,"checkpointed":r.get::<_,i64>(6)?,"directory":r.get::<_,bool>(7)?,"updated":r.get::<_,i64>(8)?,
+                    "verified":r.get::<_,i64>(9)?})))?;
                 Value::Array(rows.collect::<rusqlite::Result<_>>()?)
             }
             Route { peer, address, lan } if caller.is_none() => {

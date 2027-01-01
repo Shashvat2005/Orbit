@@ -263,9 +263,6 @@ impl Run<'_> {
         {
             return Err(Error::Verification);
         }
-        if origin.inspect(&item.src)? != *info {
-            return Err(Error::Changed);
-        }
         if let Ok(seconds) = u64::try_from(info.modified)
             && let Some(t) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
         {
@@ -276,10 +273,13 @@ impl Run<'_> {
             "UPDATE transfer_items SET state='publishing',digest=?,updated=unixepoch() WHERE id=?",
             params![digest.to_hex().as_str(), item.id],
         )?;
+        if origin.inspect(&item.src)? != *info {
+            return Err(Error::Changed);
+        }
         self.publish(item)
     }
 
-    fn publish(&self, item: &Item) -> Result<()> {
+    pub(super) fn publish(&self, item: &Item) -> Result<()> {
         let binding = item.binding.as_deref().ok_or(Error::Schema)?;
         let stage = stage_name(binding)?;
         let tx = self.e.writer()?;
@@ -366,6 +366,13 @@ impl Run<'_> {
     }
     pub fn copy_item(&self, item: &mut Item, origin: &mut Origin<'_>) -> Result<()> {
         portable_path(&item.dst)?;
+        // A stored digest alone cannot associate bytes with a source
+        // generation. Never pair an old prefix with newly observed metadata.
+        if (item.binding.is_some() || item.offset != 0 || item.state == "publishing")
+            && (item.version.is_none() || item.parent.is_none())
+        {
+            return Err(Error::Verification);
+        }
         let parent = self.parent(item)?;
         if self.reconcile(item, &parent)? {
             return Ok(());

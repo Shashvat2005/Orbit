@@ -26,7 +26,7 @@ impl From<Policy> for Conflict {
 pub enum Action {
     /// Show local payload counters.
     Traffic,
-    /// Submit a file transfer from a share-relative path.
+    /// Submit a file or folder transfer from a share-relative path.
     Submit {
         from_share: ShareId,
         from: String,
@@ -246,6 +246,9 @@ fn human_status(value: &Value) -> String {
         "eta_seconds",
         "completed_items",
         "failed_items",
+        "skipped_items",
+        "read_bytes",
+        "written",
         "current_item",
         "network_received",
     ];
