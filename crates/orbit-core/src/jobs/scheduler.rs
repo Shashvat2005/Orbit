@@ -33,6 +33,8 @@ pub(super) struct Item {
     pub size: u64,
     pub offset: u64,
     pub digest: Option<String>,
+    pub directory: bool,
+    pub cursor: u32,
 }
 
 pub(super) struct Run<'a> {
@@ -54,13 +56,16 @@ impl Run<'_> {
         self.e.revalidate(self.job)
     }
 
-    fn next(&self) -> Result<Option<Item>> {
-        for state in ["publishing", "queued", "listing"] {
+    pub(super) fn next(&self) -> Result<Option<Item>> {
+        self.next_in(&["publishing", "queued", "listing"])
+    }
+    pub(super) fn next_in(&self, states: &[&str]) -> Result<Option<Item>> {
+        for state in states {
             let item = self
                 .e
                 .conn
                 .query_row(
-                    "SELECT id,src,dst,parent,binding,state,version,size,offset,digest
+                    "SELECT id,src,dst,parent,binding,state,version,size,offset,digest,directory,cursor
                 FROM transfer_items WHERE job=? AND state=? ORDER BY rowid LIMIT 1",
                     params![self.job.spec.id, state],
                     |r| {
@@ -74,7 +79,7 @@ impl Run<'_> {
                             version: r.get(6)?,
                             size: r.get::<_, i64>(7)? as u64,
                             offset: r.get::<_, i64>(8)? as u64,
-                            digest: r.get(9)?,
+                            digest: r.get(9)?,directory:r.get(10)?,cursor:r.get(11)?,
                         })
                     },
                 )

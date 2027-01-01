@@ -20,6 +20,7 @@ pub(super) struct Info {
     pub version: String,
     pub size: u64,
     pub modified: i64,
+    pub directory: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -29,6 +30,7 @@ pub(crate) struct Query {
     path: String,
     controller: Option<String>,
     range: Option<Range>,
+    page: Option<u32>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,8 +42,25 @@ struct Range {
 
 fn open(e: &Engine, q: &Query) -> Result<File> {
     let parts = fs::components(Path::new(&q.path))?;
-    let (name, dirs) = parts.split_last().ok_or(Error::Unsupported)?;
-    fs::regular(&fs::descend(e.root(q.share, false)?, dirs)?, name)
+    let root = e.root(q.share, false)?;
+    let Some((name, dirs)) = parts.split_last() else {
+        return Ok(root);
+    };
+    let parent = fs::descend(root, dirs)?;
+    use rustix::fs::{AtFlags, FileType, statat};
+    let stat = statat(&parent, *name, AtFlags::SYMLINK_NOFOLLOW)?;
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::RegularFile if stat.st_nlink == 1 => fs::regular(&parent, name),
+        FileType::Directory => fs::child(&parent, name),
+        _ => Err(Error::Unsupported),
+    }
+    .map_err(|e| {
+        if matches!(e, Error::Denied) {
+            Error::Unsupported
+        } else {
+            e
+        }
+    })
 }
 
 fn info(file: &File, grant: &str) -> Result<Info> {
@@ -49,9 +68,11 @@ fn info(file: &File, grant: &str) -> Result<Info> {
     let version = blake3::hash(encode(&(&snap, grant))?.as_bytes())
         .to_hex()
         .to_string();
+    let directory = file.metadata()?.is_dir();
     Ok(Info {
         version,
-        size: snap.len,
+        size: if directory { 0 } else { snap.len },
+        directory,
         modified: file.metadata()?.mtime(),
     })
 }
@@ -63,7 +84,7 @@ fn stream(
     mut sink: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<blake3::Hash> {
     let before = info(&file, grant)?;
-    if before.version != range.version {
+    if before.directory || before.version != range.version {
         return Err(Error::Changed);
     }
     if range.count == 0
@@ -120,6 +141,18 @@ impl Engine {
             Ok(v) => v,
             Err(e) => return wire::reply(tls, seq, Err(e)),
         };
+        if let Some(offset) = q.page {
+            let result = listing(&file, offset).and_then(|page| {
+                if self.source_grant(peer, &q)? != grant {
+                    return Err(Error::Denied);
+                }
+                if info(&open(self, &q)?, &grant)? != descriptor {
+                    return Err(Error::Changed);
+                }
+                Ok(json!((descriptor, page)))
+            });
+            return wire::reply(tls, seq, result);
+        }
         let Some(range) = &q.range else {
             return wire::reply(tls, seq, Ok(json!(descriptor)));
         };
@@ -181,6 +214,7 @@ impl<'a> Origin<'a> {
             path: path.to_owned(),
             controller,
             range,
+            page: None,
         }
     }
     fn session(&mut self) -> Result<&mut Remote<'a>> {
@@ -220,6 +254,29 @@ impl<'a> Origin<'a> {
             return Err(Error::Protocol);
         }
         Ok(descriptor)
+    }
+
+    pub fn page(&mut self, src: &str, offset: u32, before: &Info) -> Result<Batch> {
+        let mut query = self.query(src, None);
+        query.page = Some(offset);
+        if self.job.spec.source.is_none() {
+            let file = open(self.e, &query)?;
+            let page = listing(&file, offset)?;
+            if info(&file, "")? != *before || self.inspect(src)? != *before {
+                return Err(Error::Changed);
+            }
+            return Ok(page);
+        }
+        let v = self.session()?.call(Request::Source { query })?;
+        let (after, page): (Info, Batch) =
+            serde_json::from_value(v).map_err(|_| Error::Protocol)?;
+        if after != *before {
+            return Err(Error::Changed);
+        }
+        if page.names.len() > BATCH || (page.more && page.names.len() != BATCH) {
+            return Err(Error::Protocol);
+        }
+        Ok(page)
     }
 
     pub fn read(
@@ -262,4 +319,62 @@ impl<'a> Origin<'a> {
         blake3::Hash::from_hex(trailer["digest"].as_str().ok_or(Error::Protocol)?)
             .map_err(|_| Error::Protocol)
     }
+}
+
+const BATCH: usize = 64;
+#[derive(Serialize, Deserialize)]
+pub(super) struct Batch {
+    pub names: Vec<String>,
+    pub more: bool,
+    pub previous: String,
+    pub digest: String,
+}
+
+// Stateless resumption trades repeated reads of directory entries for a bounded
+// cursor. Compare the ordered prefix as well as the directory version.
+fn listing(dir: &File, offset: u32) -> Result<Batch> {
+    if offset > 250000 || !dir.metadata()?.is_dir() {
+        return Err(Error::Limit);
+    }
+    let mut names = Vec::with_capacity(BATCH);
+    let mut hash = blake3::Hasher::new();
+    let mut previous = hash.finalize().to_hex().to_string();
+    let mut seen = 0;
+    let mut more = false;
+    for entry in rustix::fs::Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if matches!(name, b"." | b"..") {
+            continue;
+        }
+        if names.len() == BATCH {
+            more = true;
+            break;
+        }
+        if seen == offset {
+            previous = hash.finalize().to_hex().to_string()
+        }
+        if seen >= offset {
+            names.push(
+                std::str::from_utf8(name)
+                    .map_err(|_| Error::Unsupported)?
+                    .to_owned(),
+            )
+        }
+        hash.update(name);
+        hash.update(&[0]);
+        seen += 1;
+    }
+    if seen < offset {
+        return Err(Error::Changed);
+    }
+    if seen == offset {
+        previous = hash.finalize().to_hex().to_string()
+    }
+    Ok(Batch {
+        names,
+        more,
+        previous,
+        digest: hash.finalize().to_hex().to_string(),
+    })
 }

@@ -263,7 +263,11 @@ impl Run<'_> {
         let tx = self.e.writer()?;
         self.check()?;
         let parent = self.parent(item)?;
-        matches_binding(&fs::regular(&self.e.staging, stage.as_ref())?, binding)?;
+        if item.directory {
+            matches_binding(&fs::child(&self.e.staging, stage)?, binding)?;
+        } else {
+            matches_binding(&fs::regular(&self.e.staging, stage.as_ref())?, binding)?;
+        }
         sys::renameat_with(
             &self.e.staging,
             stage,
@@ -282,7 +286,7 @@ impl Run<'_> {
             .and_then(|()| self.e.staging.sync_all())
             .map_err(|_| Error::Published)?;
         self.e.conn.execute(
-            "UPDATE transfer_items SET state='completed',updated=unixepoch() WHERE id=?",
+            "UPDATE transfer_items SET state=CASE WHEN directory THEN 'listing' ELSE 'completed' END,updated=unixepoch() WHERE id=?",
             [&item.id],
         )?;
         Ok(())
@@ -298,6 +302,14 @@ impl Run<'_> {
         }
         // The source may already be offline. Only the committed destination
         // identity AND digest can prove that the rename succeeded.
+        if item.directory {
+            matches_binding(
+                &fs::child(parent, leaf(&item.dst)?).map_err(|_| Error::Published)?,
+                binding,
+            )?;
+            self.finish(item, parent)?;
+            return Ok(true);
+        }
         let mut file = fs::regular(parent, leaf(&item.dst)?).map_err(|_| Error::Published)?;
         matches_binding(&file, binding)?;
         if file.metadata()?.len() != item.size
@@ -316,13 +328,17 @@ impl Run<'_> {
     }
 
     pub fn copy_item(&self, item: &mut Item, origin: &mut Origin<'_>) -> Result<()> {
+        portable_path(&item.dst)?;
         let parent = self.parent(item)?;
         if self.reconcile(item, &parent)? {
             return Ok(());
         }
         let info = origin.inspect(&item.src)?;
         if let Some(version) = &item.version {
-            if *version != info.version || item.size != info.size {
+            if *version != info.version
+                || item.size != info.size
+                || item.directory != info.directory
+            {
                 return Err(Error::Changed);
             }
         } else {
@@ -335,12 +351,143 @@ impl Run<'_> {
                 return Err(Error::Limit);
             }
             item.parent = Some(fs::binding(&parent)?);
+            item.directory = info.directory;
             self.e.conn.execute(
-                "UPDATE transfer_items SET size=?,version=?,parent=? WHERE id=?",
-                params![info.size as i64, info.version, item.parent, item.id],
+                "UPDATE transfer_items SET size=?,version=?,parent=?,directory=? WHERE id=?",
+                params![
+                    info.size as i64,
+                    info.version,
+                    item.parent,
+                    item.directory,
+                    item.id
+                ],
             )?;
+        }
+        if item.directory {
+            return self.directory_item(item, &parent, origin, &info);
         }
         self.choose_target(item, &parent)?;
         self.transfer_file(item, origin, &info)
+    }
+}
+
+// Preserve spelling. Refuse names which cannot be represented unchanged on
+// mainstream desktop targets. Filesystem-specific aliases still meet NOREPLACE.
+fn portable_path(path: &str) -> Result<()> {
+    for name in path.split('/') {
+        let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+        if name.ends_with([' ', '.'])
+            || name.contains(['<', '>', ':', '"', '|', '?', '*'])
+            || name.chars().any(char::is_control)
+            || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (matches!(stem.get(..3), Some("COM" | "LPT"))
+                && matches!(stem.as_bytes().get(3..), Some([b'1'..=b'9'])))
+        {
+            return Err(Error::Unsupported);
+        }
+    }
+    Ok(())
+}
+
+fn join(parent: &str, child: &str) -> String {
+    if parent.is_empty() {
+        child.to_owned()
+    } else {
+        format!("{parent}/{child}")
+    }
+}
+
+impl Run<'_> {
+    fn check_recursion(&self, item: &Item) -> Result<()> {
+        let spec = &self.job.spec;
+        if spec.source.is_some() || spec.from_share != spec.to_share || item.src != spec.from {
+            return Ok(());
+        }
+        let root = self.e.root(spec.from_share, false)?;
+        let src = fs::descend(root.try_clone()?, &fs::components(Path::new(&item.src))?)?;
+        let binding = fs::binding(&src)?;
+        let mut dir = root;
+        let parts = fs::components(Path::new(&item.dst))?;
+        for name in parts.iter().take(parts.len().saturating_sub(1)) {
+            if binding == fs::binding(&dir)? {
+                return Err(Error::InvalidPath);
+            }
+            dir = fs::child(&dir, name)?;
+        }
+        if binding == fs::binding(&dir)? {
+            return Err(Error::InvalidPath);
+        }
+        Ok(())
+    }
+
+    fn directory_item(
+        &self,
+        item: &mut Item,
+        parent: &File,
+        origin: &mut Origin<'_>,
+        before: &Info,
+    ) -> Result<()> {
+        self.check_recursion(item)?;
+        if item.binding.is_none() {
+            self.choose_target(item, parent)?;
+            let name = uuid("")?;
+            let dir = fs::create_dir(&self.e.staging, &name)?;
+            let binding = format!("{name}/{}", fs::binding(&dir)?);
+            self.e.staging.sync_all()?;
+            self.e.conn.execute(
+                "UPDATE transfer_items SET state='publishing',binding=? WHERE id=?",
+                params![binding, item.id],
+            )?;
+            item.binding = Some(binding);
+            return self.publish(item);
+        }
+        let binding = item.binding.clone().ok_or(Error::Schema)?;
+        if exists(&self.e.staging, stage_name(&binding)?.as_ref())? {
+            self.choose_target(item, parent)?;
+            self.e.conn.execute(
+                "UPDATE transfer_items SET state='publishing' WHERE id=?",
+                [&item.id],
+            )?;
+            return self.publish(item);
+        }
+        let dir = fs::child(parent, leaf(&item.dst)?)?;
+        matches_binding(&dir, &binding)?;
+        let parent_id = fs::binding(&dir)?;
+        let batch = origin.page(&item.src, item.cursor, before)?;
+        if item.cursor > 0 && item.digest.as_deref() != Some(&batch.previous) {
+            return Err(Error::Changed);
+        }
+        if blake3::Hash::from_hex(&batch.digest).is_err() {
+            return Err(Error::Protocol);
+        }
+        let tx = self.e.writer()?;
+        self.check()?;
+        let count: u32 = tx.query_row(
+            "SELECT items FROM jobs WHERE id=?",
+            [&self.job.spec.id],
+            |r| r.get(0),
+        )?;
+        if count + batch.names.len() as u32 > 250000 {
+            return Err(Error::Limit);
+        }
+        for name in &batch.names {
+            if fs::components(Path::new(name))?.len() != 1 {
+                return Err(Error::InvalidPath);
+            }
+            let src = join(&item.src, name);
+            let dst = join(&item.dst, name);
+            fs::components(Path::new(&src))?;
+            fs::components(Path::new(&dst))?;
+            let n=tx.execute("INSERT INTO transfer_items(id,job,src,dst,parent) VALUES(?,?,?,?,?) ON CONFLICT(job,src) DO NOTHING",
+                params![uuid("")?,self.job.spec.id,src,dst,parent_id])?;
+            if n != 1 {
+                return Err(Error::Changed);
+            }
+        }
+        let state = if batch.more { "listing" } else { "completed" };
+        tx.execute("UPDATE transfer_items SET cursor=cursor+?,digest=?,state=?,updated=unixepoch() WHERE id=?",
+            params![batch.names.len() as i64,batch.digest,state,item.id])?;
+        tx.commit()?;
+        Ok(())
     }
 }
