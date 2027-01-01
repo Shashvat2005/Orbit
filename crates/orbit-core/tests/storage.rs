@@ -300,7 +300,7 @@ fn migration_rollback_unknown_version_and_foreign_database() -> Test {
         // Drop with an unfinished transaction.
     }
     let reopened = Engine::open(lab.home.path())?;
-    assert_eq!(reopened.schema_version(), 2);
+    assert_eq!(reopened.schema_version(), 3);
     assert_eq!(reopened.shares()?[0].id, lab.share);
     drop(reopened);
     rusqlite::Connection::open(&db)?.execute_batch("PRAGMA user_version=500;")?;

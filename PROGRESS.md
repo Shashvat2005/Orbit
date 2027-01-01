@@ -1,6 +1,6 @@
 # Orbit handoff · 2027-01-01
 
-**Phase 2 complete for the macOS loopback lab.** Next is Phase 3, durable transfers. No production UI before Phase 3.5. See [roadmap](docs/ROADMAP.md), [design brief](docs/DESIGN-BRIEF.md) and [security](docs/SECURITY.md).
+**Phase 3 in progress on the macOS sandbox.** Phase 3.1 adds transactional v3 jobs, per-item progress, authenticated ownership records, control replay protection and startup recovery under the node lease. New migration and queue tests passed with the original default suite (37 passing). Next implement the checkpoint executor. Phase 2 notes below are historical. See [roadmap](docs/ROADMAP.md), [design brief](docs/DESIGN-BRIEF.md) and [security](docs/SECURITY.md).
 
 - Baseline b26e378 tagged phase-1 includes Phase 0. Phase 2.1 832995c profiles, credentials and v2 catalog. 2.2 9f4e4a9 pairing and mutual TLS. 2.3 73ccdbd per-peer remote reads. 2.4 838afbf opt-in private IPv4 and mDNS. 2.5 4f2f321 recovery checks and release benchmark. Phase checkpoint tags stay local.
 - Apple M2 Pro 16 GiB, macOS 27.0.1, Xcode 27.3, CMake 4.0.3, Flutter 3.44.6, Dart 3.12.2. Use `source scripts/env.sh` for ignored workspace Rust 1.101.0. Run `./scripts/check.sh`, `cargo test --workspace --locked -- --ignored` and `python3 scripts/bench_nodes.py`. [Two-node walkthrough](docs/TWO-NODES.md) verified against the release binary.

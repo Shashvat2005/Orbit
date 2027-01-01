@@ -85,6 +85,7 @@ impl Engine {
     ) -> Result<()> {
         transport::address(addr, lan)?;
         let _lease = self.exclusive()?;
+        self.recover_jobs()?;
         let key = self.signing_key()?;
         let listener = TcpListener::bind(addr).map_err(|_| Error::Network)?;
         listener.set_nonblocking(true)?;

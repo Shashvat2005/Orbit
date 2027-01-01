@@ -44,3 +44,8 @@ pub use node::{NodeStatus, Remote};
 pub mod discovery;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod remote;
+
+#[cfg(unix)]
+mod jobs;
+#[cfg(unix)]
+pub use jobs::{Conflict,TransferCommand,TransferSpec};
