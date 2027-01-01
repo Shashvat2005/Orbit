@@ -99,6 +99,17 @@ def count_fds(pid):
         return None
 
 
+def catalog_sizes(lab):
+    root = lab.home / ".orbit-dev" / "profiles" / "c"
+    result = {}
+    for suffix, key in (("", "main"), ("-wal", "wal"), ("-shm", "shm"), ("-journal", "journal")):
+        try:
+            result[key] = (root / ("catalog.sqlite3" + suffix)).stat().st_size
+        except FileNotFoundError:
+            result[key] = 0
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("target/release/orbit"))
@@ -176,6 +187,7 @@ def main():
             dest_root = roots["c"]
             dest = dest_root / f"result-{iteration}-{uuid.uuid4().hex}"
             before = {p: usage(lab.nodes[p].pid) for p in "abc"}
+            db_before = catalog_sizes(lab)
             start = time.monotonic()
             fd_sample = None
             with Sampler(lab, dest, start) as monitor:
@@ -224,10 +236,13 @@ def main():
             if not valid:
                 raise AssertionError("destination content mismatch")
             after = {p: usage(lab.nodes[p].pid) for p in "abc"}
+            db_after = catalog_sizes(lab)
             sample = {"kind": "sample", "mode": args.mode, "iteration": iteration + 1,
                       "files": args.count, "bytes": total, "shape": args.shape,
                       "wall_seconds": elapsed, "files_per_second": args.count / elapsed,
                       "mib_per_second": total / MIB / elapsed, "verified_sha256": True,
+                      "catalog_bytes": {"before": db_before, "after": db_after,
+                                        "growth": {k: db_after[k] - db_before[k] for k in db_before}},
                       "job": job, "profile": [row for row in profile_rows if row.get("job") == job] if job else [],
                       "rss_bytes": {p: after[p][0] if after[p] else None for p in "abc"},
                       "cpu_seconds_delta": {p: round(after[p][1] - before[p][1], 4) if after[p] and before[p] else None for p in "abc"},

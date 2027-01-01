@@ -160,6 +160,13 @@ impl Engine {
         let mut details = Vec::new();
         loop {
             cancelled(stop)?;
+            // Another explicit verifier may finish while this page is being
+            // hashed. Never overwrite its newer evidence with a delayed batch.
+            let prior_check: i64 = self.conn.query_row(
+                "SELECT coalesce(max(sequence),0) FROM location_checks",
+                [],
+                |r| r.get(0),
+            )?;
             let batch = {
                 let mut stmt = self.conn.prepare(&sql)?;
                 let rows = stmt.query_map(params![after, end, parameter], |r| {
@@ -192,6 +199,20 @@ impl Engine {
                     Err(err @ (Error::Cancelled | Error::Database(_) | Error::Schema)) => {
                         return Err(err);
                     }
+                    Err(Error::Unavailable) => match self
+                        .volumes()?
+                        .iter()
+                        .find(|v| v.id.to_string() == head.volume_id)
+                        .map(|v| v.state)
+                    {
+                        Some(
+                            crate::AttachmentState::Unrecognized
+                            | crate::AttachmentState::Corrupt
+                            | crate::AttachmentState::Duplicate,
+                        ) => "ambiguous",
+                        Some(crate::AttachmentState::Inaccessible) => "unreadable",
+                        _ => "offline",
+                    },
                     Err(err) => status(&err),
                 };
                 cancelled(stop)?;
@@ -211,9 +232,10 @@ impl Engine {
                 let written = tx
                     .prepare_cached(
                         "INSERT INTO location_checks(publication,result,checked_at)
-                    SELECT sequence,?,? FROM catalog_authorized WHERE sequence=? AND location_id=?",
+                    SELECT sequence,?,? FROM catalog_authorized WHERE sequence=? AND location_id=?
+                    AND NOT EXISTS(SELECT 1 FROM location_checks WHERE publication=? AND sequence>?)",
                     )?
-                    .execute(params![outcome, at, head.sequence, head.location_id])?;
+                    .execute(params![outcome, at, head.sequence, head.location_id,head.sequence,prior_check])?;
                 if written == 0 {
                     outcome = "superseded_or_denied";
                 }

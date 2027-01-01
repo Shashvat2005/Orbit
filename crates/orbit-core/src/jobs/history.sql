@@ -41,6 +41,14 @@ SELECT job_id,from_share,direction FROM job_inputs;
 INSERT INTO history_events(job_id,attempt,kind,outcome,at,reason,size,read_bytes,written,network_received)
 SELECT id,attempts,'legacy',state,updated,reason,total,read_bytes,written,network_received FROM jobs;
 
+-- A v4 publication attests its original destination volume even after the
+-- share is gone. Leave the snapshot unset if the evidence disagrees.
+UPDATE job_snapshots AS snapshot SET to_volume=observed.volume
+FROM (SELECT i.job, min(l.volume_id) volume FROM catalog_publications p
+      JOIN catalog_locations l ON l.id=p.location_id JOIN transfer_items i ON i.id=p.item_id
+      GROUP BY i.job HAVING min(l.volume_id)=max(l.volume_id)) observed
+WHERE snapshot.job_id=observed.job;
+
 CREATE TRIGGER history_accept AFTER INSERT ON jobs BEGIN
     INSERT INTO job_snapshots(job_id,from_share,direction,from_volume,to_volume)
     SELECT job_id,from_share,direction,

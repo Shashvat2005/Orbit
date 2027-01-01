@@ -83,7 +83,7 @@ fn assert_legacy_data(conn: &Connection) -> Test {
 
 fn assert_upgraded(home: &Path) -> Test {
     let engine = Engine::open(home)?;
-    assert_eq!(engine.schema_version(), 7);
+    assert_eq!(engine.schema_version(), 8);
     let events = engine.history_inspect("job-1", 0, 10)?;
     assert_eq!(events["events"][0]["kind"], "legacy");
     assert!(events["events"][1].is_null());
@@ -166,5 +166,44 @@ fn content_identity_requires_a_full_binary_digest_and_size() -> Test {
     assert!(insert.execute(rusqlite::params![digest, -1]).is_err());
     // The size is part of the key even if two digest inputs coincide.
     insert.execute(rusqlite::params![digest, 1])?;
+    Ok(())
+}
+
+#[test]
+fn v4_history_uses_attested_volume_even_after_the_grant_disappears() -> Test {
+    let home = fixture()?;
+    let db = database(home.path())?;
+    db.execute_batch(include_str!("../src/jobs/catalog.sql"))?;
+    let digest = blake3::hash(b"test");
+    db.execute(
+        "INSERT INTO content_objects(id,algorithm,digest,size) VALUES(1,'blake3-256',?,4)",
+        [digest.as_bytes()],
+    )?;
+    db.execute_batch(
+        "INSERT INTO catalog_locations(id,volume_id,relative_path)
+        VALUES('old-location','old-volume',CAST('missing' AS BLOB));
+        INSERT INTO catalog_publications(item_id,location_id,content_id,modified_s)
+        VALUES('item-1','old-location',1,123);",
+    )?;
+    drop(db);
+    for _ in 0..2 {
+        let e = Engine::open(home.path())?;
+        let q = orbit_core::HistoryQuery {
+            limit: 10,
+            volume: Some("old-volume".into()),
+            digest: Some(digest.to_hex().to_string()),
+            ..Default::default()
+        };
+        assert_eq!(e.history(&q)?["items"][0]["item_id"], "item-1");
+        assert_eq!(
+            e.history_list(&q)?["jobs"][0]["destination_volume"],
+            "old-volume"
+        );
+        assert_eq!(e.catalog_stats(None)?["known_locations"], 0);
+        assert!(
+            e.catalog_locate(digest.to_hex().as_str(), Default::default())?["locations"][0]
+                .is_null()
+        );
+    }
     Ok(())
 }

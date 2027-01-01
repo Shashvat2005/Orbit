@@ -231,6 +231,10 @@ def walkthrough(binary, extended=False):
                 observer.wait(timeout=5)
         # Job work belongs to C; killing A's listener must not interrupt it.
         completed = lab.wait("c", jobid, "completed", timeout=30)
+        record = lab.run("c", "history", "inspect", jobid)["job"]
+        assert record["controller"] == lab.fp["a"] and record["source_device"] == lab.fp["b"]
+        assert record["destination_device"] == completed["owner"] and record["direction"] == "direct"
+        assert record["state"] == "completed" and record["network_received"] == len(payload)
         lab.start("a")
         inspected = lab.run("a", "remote", lab.fp["c"], lab.addr["c"], "transfers", "inspect", jobid)
         if inspected.get("state") != "completed":
@@ -311,6 +315,8 @@ def _extended(lab, shares):
             shares["c"], "upload.out", "--id", upload_id,
             "--source", lab.fp["a"])
     lab.wait("c", upload_id, "completed", timeout=20)
+    assert lab.run("a", "history", "inspect", owner_id)["job"]["direction"] == "download"
+    assert lab.run("c", "history", "inspect", upload_id)["job"]["direction"] == "upload"
 
     assert (lab.files("a","a")/"download.out").read_bytes() == b"D" * 16384
     assert (lab.files("c","c")/"upload.out").read_bytes() == b"upload" * 4096

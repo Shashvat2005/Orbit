@@ -81,6 +81,9 @@ impl Engine {
           'job_id',h.job_id,'device_id',h.owner,'volume_id',h.volume_id,'share_id',h.share_id,
           'path',cast(h.relative_path AS TEXT),'binding',h.binding,'modified_s',h.modified_s,
           'algorithm','blake3-256','digest',lower(hex(h.digest)),'bytes',h.size,
+          'first_observed_at',(SELECT old.verified_at FROM catalog_publications old
+              JOIN transfer_items oi ON oi.id=old.item_id JOIN jobs oj ON oj.id=oi.job
+              WHERE old.location_id=h.location_id AND oj.destination=h.share_id ORDER BY old.sequence LIMIT 1),
           'published_at',h.verified_at,'last_verified',h.last_verified,
           'checked_at',h.checked_at,'last_result',{result},
           'evidence',h.evidence) FROM {from} WHERE {filter}{scope} ORDER BY h.sequence {}",
@@ -185,7 +188,22 @@ impl Engine {
         } else {
             "h.content_id IN (SELECT id FROM content_objects WHERE algorithm='blake3-256' AND digest=?)"
         };
+        let mut group_args = args.clone();
+        let scope = page.scope(self, &mut group_args)?;
+        let sql = format!(
+            "SELECT count(*),coalesce(sum(copies),0),coalesce(sum((copies-1)*size),0)
+             FROM (SELECT h.content_id,h.size,count(DISTINCT {PHYSICAL}) copies
+             FROM catalog_state h WHERE {filter} AND {ELIGIBLE}{scope} GROUP BY h.content_id)"
+        );
+        let (groups, copies, extra): (i64, i64, i64) =
+            self.conn
+                .query_row(&sql, rusqlite::params_from_iter(group_args), |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?;
         let mut out = self.location_page(filter, args, page, true)?;
+        out["eligible_locations"] = json!(copies);
+        out["has_duplicates"] = json!(copies > groups);
+        out["redundant_logical_bytes"] = json!(extra);
         out["digest"] = json!(digest.to_hex().as_str());
         out["bytes"] = json!(size);
         out["algorithm"] = json!("blake3-256");

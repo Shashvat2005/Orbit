@@ -527,6 +527,10 @@ fn failed_catalog_insert_rolls_back_the_whole_finish_and_reconciles_without_copy
             count("SELECT count(*) FROM transfer_items WHERE state='publishing'")?,
             n
         );
+        let successes =
+            "SELECT count(*) FROM history_events e JOIN transfer_items i ON e.item_id=i.id
+             WHERE e.outcome='completed' AND i.directory=0";
+        assert_eq!(count(successes)?, 0);
         assert_eq!(count("SELECT count(*) FROM catalog_publications")?, 0);
         assert_eq!(count("SELECT count(*) FROM catalog_locations")?, 0);
         assert_eq!(count("SELECT count(*) FROM content_objects")?, 0);
@@ -543,6 +547,7 @@ fn failed_catalog_insert_rolls_back_the_whole_finish_and_reconciles_without_copy
         assert_eq!(pending["read_bytes"], done["read_bytes"]);
         assert_eq!(disk::metadata(&target)?.ino(), inode);
         assert_eq!(count("SELECT count(*) FROM catalog_publications")?, n);
+        assert_eq!(count(successes)?, n);
         let digest: Vec<u8> = lab.e.conn.query_row(
             "SELECT c.digest FROM catalog_publications p
              JOIN content_objects c ON c.id=p.content_id

@@ -201,6 +201,7 @@ impl Run<'_> {
             && std::env::var("ORBIT_TEST_BATCH_HOLD").as_deref() == Ok("verifying");
         verify_group(files, self.sync_width, hold)?;
         profile::count("group_file_sync", files.len());
+        profile::count("group_verify_read", files.len());
         Ok(())
     }
 

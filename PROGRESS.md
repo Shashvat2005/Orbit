@@ -9,10 +9,12 @@
 - **3H.3** adds SQLite v5 job snapshots and append-only event triggers, local history list/search/inspect and an authorized job-only controller timeline. Job and item outcomes survive retries. Legacy jobs retain a single observation and no invented content identity. See `jobs/history.sql`, `history.rs` and the extended three-node lab.
 - **3H.4** adds v6 views, scoped locate/inspect/lookup and physical alias-aware duplicate estimates. Verified current grants, empty and replaced files, renamed, disconnected, wrong and cloned slots. Live probes are metadata only. Full default suite, targeted attachment test and strict Clippy passed.
 - **3H.5** adds v7 explicit streaming rechecks and SQLite statistics. Cancellation discards the unfinished batch, changes preserve expected hashes, and offline checks retain preceding decisive evidence. All 68 default tests, strict Clippy and release build passed. Finish 3H.6 before tagging.
+- **3H.6** validates all nine release workloads against phase-3p and generated SQLite fixtures through one million records. V8 fixes object join order and page expansion. The full gate passed with 70 default and five opt-in Rust tests, all five process labs, 12 checkpoint restarts, formatting, Clippy, locked release and CLI walkthrough.
 
-## Remaining Phase 3H
+## Final step
 
-4. **3H.6 · Validation.** Cover remaining authorization, disconnect, rename, recovery, concurrency and pagination cases. Measure database, WAL, indexes, query plans and latency on generated 1k, 10k and 100k records. Compare the full release transfer matrix to `phase-3p` including 10,000 small files and larger files. Finish the docs and CLI walkthrough, run all gates and only then tag `phase-3h`.
+Commit the validated documentation and annotate phase-3h at the clean final commit. Keep the seven commits local.
+
 
 **Phase 3P complete for generated macOS sandbox storage and loopback.** [Results, methodology and replay bounds](docs/PHASE-3P-RESULTS.md) · [Operations](docs/TRANSFERS.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md)
 

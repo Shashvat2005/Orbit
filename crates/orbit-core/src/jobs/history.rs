@@ -39,6 +39,24 @@ pub(super) fn page(
     e: &Engine,
     key: &str,
     sql: &str,
+    args: Vec<SqlValue>,
+    offset: u64,
+    limit: u32,
+) -> Result<Value> {
+    bounded(
+        e,
+        key,
+        &format!("{sql} LIMIT ? OFFSET ?"),
+        args,
+        offset,
+        limit,
+    )
+}
+
+fn bounded(
+    e: &Engine,
+    key: &str,
+    sql: &str,
     mut args: Vec<SqlValue>,
     offset: u64,
     limit: u32,
@@ -50,7 +68,7 @@ pub(super) fn page(
         SqlValue::Integer((limit + 1).into()),
         SqlValue::Integer(offset as i64),
     ]);
-    let mut stmt = e.conn.prepare(&format!("{sql} LIMIT ? OFFSET ?"))?;
+    let mut stmt = e.conn.prepare(sql)?;
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut data = Vec::<Value>::new();
     let mut next = None;
@@ -68,7 +86,8 @@ pub(super) fn page(
 const JOB: &str = "jobs j JOIN job_snapshots s ON s.job_id=j.id";
 const ITEM: &str = "transfer_items i LEFT JOIN catalog_publications p ON p.item_id=i.id
                  LEFT JOIN content_objects c ON c.id=p.content_id";
-const CONTEXT:&str="'job_id',j.id,'direction',s.direction,'created_at',j.created,
+const CONTEXT:&str="'job_id',j.id,'operation','copy','direction',s.direction,'created_at',j.created,
+ 'created_utc',strftime('%Y-%m-%dT%H:%M:%SZ',j.created,'unixepoch'),
  'controller',coalesce(nullif(j.actor,''),j.owner),'source_device',coalesce(nullif(j.source,''),j.owner),
  'destination_device',j.owner,'source_share',s.from_share,'destination_share',j.destination,
  'source_volume',s.from_volume,'destination_volume',s.to_volume";
@@ -146,10 +165,18 @@ impl HistoryQuery {
             args.extend(vec![SqlValue::Text(v.to_owned()); 4]);
         }
         if let Some(v) = &self.digest {
-            items.push_str(" AND p.content_id IN (SELECT id FROM content_objects WHERE algorithm='blake3-256' AND digest=?)");
+            items.push_str(" AND i.id IN (SELECT item_id FROM catalog_publications WHERE content_id IN (SELECT id FROM content_objects WHERE algorithm='blake3-256' AND digest=?))");
             args.push(SqlValue::Blob(digest(v)?.as_bytes().to_vec()));
         }
         let order = if self.descending { "DESC" } else { "ASC" };
+        // Resolve the rowid window before any joins for deep, unfiltered
+        // pages. OFFSET is still linear, but we only expand the requested rows.
+        if !jobs && filters.is_empty() && items.is_empty() && self.offset > 0 {
+            return bounded(e,"items",&format!("SELECT json_object({CONTEXT},{DETAIL}) FROM {ITEM}
+               JOIN jobs j ON j.id=i.job JOIN job_snapshots s ON s.job_id=j.id
+               WHERE i.rowid IN (SELECT rowid FROM transfer_items ORDER BY rowid {order} LIMIT ? OFFSET ?)
+               ORDER BY i.rowid {order}"),args,self.offset,self.limit);
+        }
         let (key, sql) = if jobs {
             if !items.is_empty() {
                 filters.push_str(&format!(
@@ -176,7 +203,16 @@ impl HistoryQuery {
 
 impl Engine {
     pub fn history_list(&self, query: &HistoryQuery) -> Result<Value> {
-        query.query(self, true)
+        let mut out = query.query(self, true)?;
+        for job in out["jobs"].as_array_mut().ok_or(Error::Schema)? {
+            let elapsed = job["started_at"]
+                .as_i64()
+                .zip(job["finished_at"].as_i64())
+                .and_then(|(start, end)| end.checked_sub(start))
+                .filter(|&n| n >= 0);
+            job["elapsed_seconds"] = json!(elapsed);
+        }
+        Ok(out)
     }
     pub fn history(&self, query: &HistoryQuery) -> Result<Value> {
         query.query(self, false)
@@ -196,7 +232,7 @@ impl Engine {
             self,
             "events",
             "SELECT json_object('sequence',x.sequence,'kind',x.kind,'attempt',x.attempt,
-          'outcome',x.outcome,'at',x.at,'reason',x.reason,'bytes',x.size,'item_id',x.item_id,
+          'outcome',x.outcome,'at',x.at,'at_utc',strftime('%Y-%m-%dT%H:%M:%SZ',x.at,'unixepoch'),'reason',x.reason,'bytes',x.size,'item_id',x.item_id,
           'src',i.src,'dst',coalesce(x.dst,i.dst),'read_bytes',x.read_bytes,
           'written',x.written,'network_received',x.network_received)
           FROM history_events x LEFT JOIN transfer_items i ON i.id=x.item_id

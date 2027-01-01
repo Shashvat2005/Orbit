@@ -55,6 +55,12 @@ def check_publications(lab, jobid, expected):
             JOIN content_objects c ON c.id=p.content_id
             JOIN catalog_locations l ON l.id=p.location_id WHERE i.job=?
         """, (jobid,)).fetchone()
+        successes = conn.execute("""
+            SELECT count(*) FROM history_events e JOIN transfer_items i ON e.item_id=i.id
+            WHERE e.job_id=? AND e.outcome='completed' AND i.directory=0
+        """, (jobid,)).fetchone()[0]
+    if successes != expected:
+        raise AssertionError("history disagrees with successful publication count")
     if count != expected or valid != expected:
         raise AssertionError("wrong publication count, digest, location or state")
 
@@ -111,6 +117,9 @@ def complete_kill_case(lab, shares, slot, files, boundary):
     lab.start("c")
     lab.route("c", "b", "b")
     done = assert_complete(lab, jobid, lab.files("c", "c") / name, files)
+    history = lab.run("c", "history", "inspect", jobid, "--limit", 100)
+    if not any(event["kind"] == "interrupted" for event in history["events"]):
+        raise AssertionError("missing interruption event")
     if done.get("attempts", 0) < 2:
         raise AssertionError("owner did not recover the interrupted job")
     if done.get("verified") != TOTAL:
@@ -175,6 +184,9 @@ def partial_edges(lab, shares, slot):
             (dest / name).write_bytes(b"keep-existing-target")
         result = lab.wait("c", jobid, "partial", timeout=35)
         check_publications(lab, jobid, COUNT - 1)
+        timeline = lab.run("c", "history", "inspect", jobid, "--limit", 100)
+        assert timeline["job"]["failed"] == 1
+        assert any(e["outcome"] == "partial" for e in timeline["events"])
         if result.get("state") != "partial":
             raise AssertionError(f"{kind} did not produce a partial job")
         if kind == "source-mutation":
@@ -234,7 +246,7 @@ def revoke_between_frames(lab, shares, slot):
 
 
 class VersionedLab(Lab):
-    # A legacy provider must create its own v3 profile. Never hand a v4
+    # A legacy provider must create its own v3 profile. Never hand an upgraded
     # catalog to a process that cannot open it.
     legacy = None
 

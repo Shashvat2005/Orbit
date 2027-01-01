@@ -583,7 +583,7 @@ mod tests {
             e.grant_stamp("peer", "epoch", s.to_share, true)?,
             "revision"
         );
-        assert_eq!(e.schema_version(), 7);
+        assert_eq!(e.schema_version(), 8);
         e.check_catalog()
     }
 }

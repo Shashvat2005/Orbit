@@ -174,6 +174,14 @@ fn skipped_and_conflicting_items_do_not_create_catalog_facts() -> Result<()> {
     let skipped = lab.submit(0, 1, "source", "target", Conflict::Skip)?;
     assert_eq!(lab.run(&skipped.id)?["state"], "completed");
     assert_eq!(lab.publications(&skipped.id)?, 0);
+    let skipped_history = lab.e.history(&HistoryQuery {
+        job: Some(skipped.id),
+        status: Some("skipped".into()),
+        limit: 1,
+        ..Default::default()
+    })?;
+    assert_eq!(skipped_history["items"][0]["state"], "skipped");
+    assert!(skipped_history["items"][0]["digest"].is_null());
     let facts: (i64, i64, i64) = lab.e.conn.query_row(
         "SELECT (SELECT count(*) FROM catalog_publications),(SELECT count(*) FROM catalog_locations),(SELECT count(*) FROM content_objects)",
         [],
@@ -385,6 +393,12 @@ fn catalog_follows_volume_not_slot_and_rejects_ambiguous_markers() -> Result<()>
     let row = lab.e.catalog_inspect(id, q)?;
     assert_eq!(row["volume_state"], "duplicate");
     assert_eq!(row["file_state"], "ambiguous");
+    let report = lab.e.verify_catalog(
+        VerifySelection::Share(lab.shares[1]),
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    assert_eq!(report["outcomes"]["ambiguous"], 1);
     Ok(())
 }
 
@@ -495,5 +509,28 @@ fn integrity_cancel_mutation_and_revocation_cannot_confirm_a_digest() -> Result<
         Err(Error::Denied)
     ));
     assert_eq!(lab.e.catalog_stats(None)?["known_locations"], 0);
+    Ok(())
+}
+
+#[test]
+fn a_delayed_check_cannot_restore_stale_evidence() -> Result<()> {
+    let lab = Lab::new()?;
+    disk::write(lab.roots[0].join("src"), b"good")?;
+    let spec = lab.submit(0, 1, "src", "out", Conflict::Fail)?;
+    lab.run(&spec.id)?;
+    let other = Engine::open(lab._home.path())?;
+    let stop = AtomicBool::new(false);
+    let selection = VerifySelection::Share(lab.shares[1]);
+    let result = lab.e.verify_catalog(selection.clone(), &stop, |event| {
+        if event["result"] == "verified" {
+            disk::write(lab.roots[1].join("out"), b"edit").expect("change the test fixture");
+            let fresh = other
+                .verify_catalog(selection.clone(), &stop, |_| {})
+                .expect("newer completed check");
+            assert_eq!(fresh["outcomes"]["changed"], 1);
+        }
+    })?;
+    assert_eq!(result["outcomes"]["superseded_or_denied"], 1);
+    assert_eq!(lab.e.catalog_stats(None)?["changed"], 1);
     Ok(())
 }

@@ -26,12 +26,16 @@ pub enum Action {
 
 #[derive(clap::Args)]
 pub struct Filters {
+    /// UTC creation date, YYYY-MM-DD.
     #[arg(long,conflicts_with_all=["from","until"])]
     date: Option<String>,
+    /// Match either endpoint.
     #[arg(long)]
     share: Option<String>,
+    /// First UTC creation date or inclusive Unix second.
     #[arg(long)]
     from: Option<String>,
+    /// Last UTC creation date or exclusive Unix second.
     #[arg(long)]
     until: Option<String>,
     #[arg(long)]
@@ -42,6 +46,7 @@ pub struct Filters {
     destination_share: Option<String>,
     #[arg(long)]
     volume: Option<String>,
+    /// Exact source or destination basename.
     #[arg(long)]
     filename: Option<String>,
     #[arg(long)]
@@ -54,8 +59,10 @@ pub struct Filters {
     job: Option<String>,
     #[arg(long, value_enum)]
     direction: Option<Direction>,
+    /// Current or recorded outcome, such as failed or completed.
     #[arg(long)]
     status: Option<String>,
+    /// BLAKE3-256 publication digest, 64 hex digits.
     #[arg(long)]
     digest: Option<String>,
     #[arg(long, default_value_t = 0)]
@@ -151,10 +158,23 @@ pub fn run(engine: &Engine, action: Action, json: bool) -> Result<()> {
 }
 
 fn parse_time(value: &str, end_of_day: bool) -> Result<i64> {
-    if let Ok(v) = value.parse::<i64>() {
+    if !value.starts_with('-')
+        && let Ok(v) = value.parse::<i64>()
+    {
         return Ok(v);
     }
     let date = value.strip_suffix('Z').unwrap_or(value);
+    if date.len() != 10
+        || !date.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 4 | 7) {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return Err(orbit_core::Error::InvalidId);
+    }
     let mut parts = date.split('-');
     let y = parts
         .next()
@@ -175,8 +195,7 @@ fn parse_time(value: &str, end_of_day: bool) -> Result<i64> {
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     };
-    if date.len() != 10
-        || !(1..=9999).contains(&y)
+    if !(1..=9999).contains(&y)
         || parts.next().is_some()
         || !(1..=12).contains(&m)
         || !(1..=last).contains(&d)
@@ -208,11 +227,12 @@ fn emit(value: &Value, json: bool) -> Result<()> {
         } else {
             for row in jobs {
                 println!(
-                    "{}  {}  {} items  created {}",
+                    "{}  {}  {}  {} items  created {}",
                     text(row, "job_id"),
+                    text(row, "direction"),
                     text(row, "state"),
                     text(row, "items"),
-                    text(row, "created_at")
+                    text(row, "created_utc")
                 );
             }
         }
@@ -223,6 +243,14 @@ fn emit(value: &Value, json: bool) -> Result<()> {
             text(job, "state"),
             text(job, "items")
         );
+        println!(
+            "{} → {}  {} bytes  {} read  {} written",
+            text(job, "src"),
+            text(job, "dst"),
+            text(job, "bytes"),
+            text(job, "read_bytes"),
+            text(job, "written")
+        );
         for e in value
             .get("events")
             .and_then(Value::as_array)
@@ -230,11 +258,13 @@ fn emit(value: &Value, json: bool) -> Result<()> {
             .flatten()
         {
             println!(
-                "#{} {} {} {}",
+                "#{} {} {} {}  {}  {}",
                 text(e, "sequence"),
                 text(e, "kind"),
                 text(e, "outcome"),
-                text(e, "at")
+                text(e, "at_utc"),
+                text(e, "item_id"),
+                text(e, "reason")
             );
         }
     } else {
@@ -248,13 +278,14 @@ fn emit(value: &Value, json: bool) -> Result<()> {
         } else {
             for row in items {
                 println!(
-                    "{}  {}  {} → {}  {} bytes  {}",
+                    "{}  {}  {} → {}  {} bytes  {}  {}",
                     text(&row, "job_id"),
                     text(&row, "item_id"),
                     text(&row, "src"),
                     text(&row, "dst"),
                     text(&row, "bytes"),
-                    text(&row, "state")
+                    text(&row, "state"),
+                    text(&row, "digest")
                 );
             }
         }
@@ -266,6 +297,7 @@ fn emit(value: &Value, json: bool) -> Result<()> {
 }
 fn text(v: &Value, key: &str) -> String {
     v.get(key)
+        .filter(|x| !x.is_null())
         .map(|x| {
             x.as_str()
                 .map(|s| s.escape_debug().to_string())
