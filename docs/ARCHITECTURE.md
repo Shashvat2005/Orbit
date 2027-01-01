@@ -10,7 +10,7 @@ Every desktop can eventually host selected storage, browse authorized peers, ini
 - `registry.rs` matches local records to immediate sandbox slots, up to 128. It checks a versioned portable marker and a separate local binding. Registration, grant and publication checks serialize with catalog writes. SQLite and filesystem operations have distinct failure boundaries.
 - `fs.rs` and `browse.rs` resolve native names from open directories with [rustix](https://docs.rs/rustix/latest/rustix/fs/). A cursor holds one directory stream, at most one lookahead name and a bounded page. CLI offset skips are linear. No recursive preprocessing. A missing entry can carry its own error.
 - `copy.rs` preflights space, hashes a bounded stream, syncs and rereads staging, revalidates both grants, file identity and metadata, then uses an exclusive rename and syncs the directories. Only regular files qualify. See [limitations](SECURITY.md).
-- `db.rs` applies `schema.sql`, `network.sql` and `jobs/schema.sql` in order through v3. The [storage ADR](decisions/001-engine.md) covers durability. [Connectivity](decisions/002-connectivity.md) separates the test probe from future networking.
+- `db.rs` applies `schema.sql`, `network.sql`, `jobs/schema.sql` and `jobs/catalog.sql` in order through v4. The [content catalog](CATALOG.md) is local to the destination profile. The [storage ADR](decisions/001-engine.md) covers durability. [Connectivity](decisions/002-connectivity.md) separates the test probe from future networking.
 
 ## Profile and network boundaries
 

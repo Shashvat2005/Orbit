@@ -21,7 +21,7 @@ Commands create a private `$HOME/.orbit-dev` catalog on the Mac's data filesyste
 
 ## Profiles and credentials
 
-Without a profile the original catalog stays in place. Add `--profile NAME` to isolate a new catalog. Opening a catalog upgrades v1 or v2 to v3 and retains existing identities, shares, pairing records and grants. Earlier binaries reject v3. Starting a node enables SQLite WAL for its profile. Review any prior peer write grants before starting it. Those grants now authorize incoming copy jobs. Preserve a consistent backup before upgrading a valued development catalog.
+Without a profile the original catalog stays in place. Add `--profile NAME` to isolate a new catalog. Opening a catalog upgrades v1–v3 to v4 and retains existing identities, shares, pairing records, grants and transfer jobs. Earlier binaries reject v4. The migration creates empty [content catalog tables](docs/CATALOG.md) without scanning old destinations. Starting a node enables SQLite WAL for its profile. Review any prior peer write grants before starting it. Those grants now authorize incoming copy jobs. Preserve a consistent backup before upgrading a valued development catalog.
 
 Creating real credentials requires explicit `device init --keychain` on macOS. `--test-store` selects disposable plaintext files only under an isolated temporary home. Never use those test keys for valuable data. See [identity and pairing](docs/decisions/004-identity.md).
 

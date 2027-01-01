@@ -533,7 +533,17 @@ mod tests {
             [s.to_share.to_string()],
         )?;
         // Reconstruct the pre-migration catalog in the disposable profile.
-        e.conn.execute_batch("DROP TABLE controls; DROP TABLE transfer_items; DROP TABLE jobs; DROP TABLE routes; DROP TABLE traffic; PRAGMA user_version=2;")?;
+        e.conn.execute_batch(
+            "DROP TABLE catalog_publications;
+             DROP TABLE catalog_locations;
+             DROP TABLE content_objects;
+             DROP TABLE controls;
+             DROP TABLE transfer_items;
+             DROP TABLE jobs;
+             DROP TABLE routes;
+             DROP TABLE traffic;
+             PRAGMA user_version=2;",
+        )?;
         drop(e);
         let e = Engine::open_profile(home.path(), Some("lab"), true)?;
         assert_eq!(e.device_info()?.fingerprint, info.fingerprint);
@@ -541,7 +551,7 @@ mod tests {
             e.grant_stamp("peer", "epoch", s.to_share, true)?,
             "revision"
         );
-        assert_eq!(e.schema_version(), 3);
+        assert_eq!(e.schema_version(), 4);
         e.check_catalog()
     }
 }

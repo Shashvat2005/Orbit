@@ -2,7 +2,7 @@ use crate::{Access, DeviceId, Error, Result, ShareId, SharedRoot, VolumeId};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, time::Duration};
 
-pub(crate) const SCHEMA: i64 = 3;
+pub(crate) const SCHEMA: i64 = 4;
 const APP_ID: i64 = 1330790996;
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -37,7 +37,7 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
                 [DeviceId::generate().to_string()],
             )?;
         }
-        (APP_ID, 1 | 2 | SCHEMA) => (),
+        (APP_ID, 1..=SCHEMA) => (),
         _ => return Err(Error::Schema),
     }
     if version < 2 {
@@ -45,6 +45,9 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
     }
     if version < 3 {
         tx.execute_batch(include_str!("jobs/schema.sql"))?;
+    }
+    if version < 4 {
+        tx.execute_batch(include_str!("jobs/catalog.sql"))?;
     }
     tx.commit()?;
     Ok(conn)

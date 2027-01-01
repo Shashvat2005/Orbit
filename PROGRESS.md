@@ -1,10 +1,12 @@
 # Orbit handoff · 2027-01-01
 
+**Phase 3H.1 complete.** Schema v4 adds compact whole-file identities, volume-relative location keys and item-linked publication evidence. No backfill or path scan. Generated v1–v3 upgrade, rollback and retry, schema constraint and existing storage tests passed. Next wire `jobs/catalog.sql` into the existing scalar, grouped and recovered finish transactions. Stop after 3H.2 this session. No phase-3h tag.
+
 **Phase 3P complete for generated macOS sandbox storage and loopback.** [Results, methodology and replay bounds](docs/PHASE-3P-RESULTS.md) · [Operations](docs/TRANSFERS.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md)
 
 The same tiny-file workload took 5.997 s for 1,000 files against a fresh 45.537 s baseline. The 10,000-file run took 57.878 s against 487.83 s historically. File and directory sync plus publisher commits dominated the original small-file cost. Up to 32 fresh siblings share persistence boundaries, retaining individual verified stages and exclusive renames. The default remains 4 MiB. The larger 64 MiB interval reached 259 MiB/s local and 224 MiB/s remote on 128 MiB files, with up to 64 MiB replay in the controlled kill. Default download performance was essentially unchanged in an alternating comparison.
 
-**Next is Phase 3C.** Start with Linux builds and generated filesystem, restart and descriptor-limit tests. Then validate native Windows containment, file identity, handle lifetime, flush and exclusive rename. Treat NTFS, exFAT, network filesystems and power-loss behavior separately. Physical drives and personal data remain out of scope. Phase 3D retains the original [Impeccable brief](docs/DESIGN-BRIEF.md). The production frontend and daemon remain Phase 4. See the [roadmap](docs/ROADMAP.md).
+**Phase 3C follows 3H.** Start with Linux builds and generated filesystem, restart and descriptor-limit tests. Then validate native Windows containment, file identity, handle lifetime, flush and exclusive rename. Treat NTFS, exFAT, network filesystems and power-loss behavior separately. Physical drives and personal data remain out of scope. Phase 3D retains the original [Impeccable brief](docs/DESIGN-BRIEF.md). The production frontend and daemon remain Phase 4. See the [roadmap](docs/ROADMAP.md).
 
 ## What to run
 
@@ -20,7 +22,7 @@ python3 -B scripts/perf_suite.py --mode download --count 100 --repeat 3
 ```
 
 - Formatting, strict Clippy, release, 52 default and 5 opt-in Rust tests, all four process labs and release comparisons passed. The grouped lab also passed against a `phase-3` provider. Each of 12 checkpoint restarts resumed at the recorded offset. No orphaned transfer nodes remained.
-- The destination owns execution under one profile lease. The v3 schema and prior grants are retained. Review existing peer write grants before starting upgraded nodes. Starting the listener enables WAL. Only generated slots are supported. See [ADR 005](docs/decisions/005-transfers.md).
+- The destination owns execution under one profile lease. Schema v4 preserves v3 jobs and prior grants. Review existing peer write grants before starting upgraded nodes. Starting the listener enables WAL. Only generated slots are supported. See [ADR 005](docs/decisions/005-transfers.md).
 - The host was an M2 Pro MacBook Pro, 16 GiB, macOS 27.0.1, Rust 1.101.0. Physical media, power cuts, real LAN, live Keychain and other platforms remain unverified. Failed and cancelled stages may retain disk space. There is no automatic source deletion or stage collection.
 
 ## Git milestones
