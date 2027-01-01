@@ -179,7 +179,9 @@ impl Engine {
         wire::reply(
             &mut *stream,
             1,
-            Ok(json!({"version":1,"capabilities":["ping","shares","browse","stat","download"]})),
+            Ok(
+                json!({"version":1,"capabilities":["ping","shares","browse","stat","download","transfers"]}),
+            ),
         )?;
         for seq in 2..=REQUESTS {
             stream.sock.renew();
@@ -190,6 +192,14 @@ impl Engine {
             match req {
                 Request::Close => return wire::reply(stream, seq, Ok(Value::Null)),
                 Request::Ping => wire::reply(&mut *stream, seq, Ok(json!({"ok":true})))?,
+                Request::Transfer { command } => wire::reply(
+                    &mut *stream,
+                    seq,
+                    self.transfer_as(Some((&fp, &epoch)), command),
+                )?,
+                Request::Source { query } => {
+                    self.serve_source(stream, seq, (&fp, &epoch), query)?
+                }
                 Request::Download { share, path } => {
                     self.send_file(stream, seq, &fp, &epoch, share, &path)?
                 }

@@ -477,7 +477,7 @@ mod tests {
     }
 }
 
-mod origin;
+pub(crate) mod origin;
 #[cfg(test)]
 mod recovery;
 mod scheduler;

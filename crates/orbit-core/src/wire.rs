@@ -28,6 +28,12 @@ pub(crate) enum Request {
         capabilities: Vec<String>,
     },
     Ping,
+    Transfer {
+        command: crate::TransferCommand,
+    },
+    Source {
+        query: crate::jobs::origin::Query,
+    },
     Shares,
     Browse {
         share: ShareId,
@@ -55,6 +61,8 @@ enum Fault {
     InvalidPath,
     Limit,
     Changed,
+    Conflict,
+    Unsupported,
     Protocol,
     Invitation,
 }
@@ -65,6 +73,8 @@ impl Fault {
             Error::Denied => Self::Denied,
             Error::InvalidPath => Self::InvalidPath,
             Error::Limit => Self::Limit,
+            Error::Conflict => Self::Conflict,
+            Error::Unsupported => Self::Unsupported,
             Error::Changed => Self::Changed,
             Error::Missing => Self::Missing,
             Error::Protocol => Self::Protocol,
@@ -77,6 +87,8 @@ impl Fault {
             Self::Denied => Error::Denied,
             Self::InvalidPath => Error::InvalidPath,
             Self::Limit => Error::Limit,
+            Self::Conflict => Error::Conflict,
+            Self::Unsupported => Error::Unsupported,
             Self::Changed => Error::Changed,
             Self::Missing => Error::Missing,
             Self::Protocol => Error::Protocol,

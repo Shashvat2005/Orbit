@@ -100,6 +100,11 @@ pub enum Peers {
 
 #[derive(Subcommand)]
 pub enum Operation {
+    /// Control a transfer owned by this destination host.
+    Transfers {
+        #[command(subcommand)]
+        action: crate::transfers::Action,
+    },
     Shares,
     /// One directory page, up to 128 entries.
     Browse {
@@ -131,7 +136,7 @@ pub enum Operation {
 
 #[derive(Subcommand)]
 pub enum GrantCommand {
-    /// Grant read access. --write records future write eligibility on a writable root.
+    /// Grant read access. --write also authorizes transfer jobs on a writable root.
     Grant {
         share: ShareId,
         peer: String,
@@ -334,8 +339,14 @@ pub fn run(engine: &Engine, commands: Commands, json: bool) -> Result<()> {
             lan,
             action,
         } => {
+            if let Operation::Transfers { action } = action {
+                return crate::transfers::run(action, json, |cmd| {
+                    engine.remote(&peer, address, lan)?.transfer(cmd)
+                });
+            }
             let mut remote = engine.remote(&peer, address, lan)?;
             match action {
+                Operation::Transfers { .. } => return Err(Error::Protocol),
                 Operation::Shares => {
                     let shares = remote.shares()?;
                     let rows = shares.as_array().ok_or(Error::Protocol)?;
