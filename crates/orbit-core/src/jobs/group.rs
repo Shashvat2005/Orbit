@@ -11,7 +11,7 @@ use std::{
     fs::File,
     io::{Read, Seek, Write},
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 pub(super) const MAX_FILES: usize = 32;
@@ -27,11 +27,7 @@ struct Member {
 impl Member {
     fn verify(&mut self, buf: &mut [u8]) -> Result<()> {
         let file = &mut self.stage;
-        if let Ok(seconds) = u64::try_from(self.source.modified)
-            && let Some(time) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
-        {
-            file.set_modified(time)?;
-        }
+        stream::set_modified(file, &self.source)?;
         // Data and timestamps have both been set before the single file sync.
         // Each member is exactly one whole verified range.
         file.sync_all()?;

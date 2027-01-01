@@ -134,7 +134,7 @@ def main():
     parser.add_argument("--shape", choices=("flat", "nested", "mixed"), default="flat")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--checkpoint-kib", type=int, default=4096)
-    parser.add_argument("--buffer-kib", type=int)
+    parser.add_argument("--buffer-kib", type=int, choices=(64, 128, 256, 512, 1024))
     parser.add_argument("--fds", action="store_true", help="also sample open descriptors on C with lsof")
     args = parser.parse_args()
     if args.count == 1 and args.shape != "flat":

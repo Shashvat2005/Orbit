@@ -1,7 +1,7 @@
 //! Filesystem durability precedes SQLite progress. The publication intent
 //! survives a crash on either side of the exclusive rename.
 use super::{
-    origin::{FRAME, Info, Origin},
+    origin::{Info, Origin, io_size},
     scheduler::{Item, Run},
     *,
 };
@@ -13,6 +13,15 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
+
+pub(super) fn set_modified(file: &File, info: &Info) -> Result<()> {
+    if let Ok(seconds) = u64::try_from(info.modified)
+        && let Some(t) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
+    {
+        file.set_modified(t)?;
+    }
+    Ok(())
+}
 
 pub(super) fn stage_name(binding: &str) -> Result<&str> {
     let (name, _) = binding.split_once('/').ok_or(Error::Schema)?;
@@ -89,15 +98,24 @@ impl Run<'_> {
     }
 
     fn hash(&self, file: &mut File, start: u64, len: u64) -> Result<blake3::Hasher> {
+        self.hash_into(file, start, len, &mut vec![0; io_size(self.e)])
+    }
+
+    fn hash_into(
+        &self,
+        file: &mut File,
+        start: u64,
+        len: u64,
+        buf: &mut [u8],
+    ) -> Result<blake3::Hasher> {
         file.seek(SeekFrom::Start(start))?;
         let mut hash = blake3::Hasher::new();
-        let mut buf = vec![0; FRAME];
         let mut left = len;
         while left > 0 {
             if (len - left).is_multiple_of(4 * 1024 * 1024) {
                 self.check()?
             }
-            let n = left.min(FRAME as u64) as usize;
+            let n = left.min(buf.len() as u64) as usize;
             profile::time("verify_read", || file.read_exact(&mut buf[..n]))?;
             profile::time("verify_hash", || {
                 hash.update(&buf[..n]);
@@ -211,6 +229,7 @@ impl Run<'_> {
         };
         let start = Instant::now();
         let base = item.offset;
+        let mut scratch = vec![0; io_size(self.e)];
         while item.offset < info.size {
             self.check()?;
             self.parent(item)?;
@@ -243,8 +262,15 @@ impl Run<'_> {
                     params![read,network,written,self.job.spec.id])?;
             }
             let digest = source?;
+            if item.offset + count == info.size {
+                set_modified(&file, info)?;
+            }
             profile::time("file_sync", || file.sync_all())?;
-            if self.hash(&mut file, item.offset, count)?.finalize() != digest {
+            if self
+                .hash_into(&mut file, item.offset, count, &mut scratch)?
+                .finalize()
+                != digest
+            {
                 return Err(Error::Verification);
             }
             item.offset += count;
@@ -269,16 +295,18 @@ impl Run<'_> {
         }
         let digest = hash.finalize();
         if file.metadata()?.len() != info.size
-            || self.hash(&mut file, 0, info.size)?.finalize() != digest
+            || self
+                .hash_into(&mut file, 0, info.size, &mut scratch)?
+                .finalize()
+                != digest
         {
             return Err(Error::Verification);
         }
-        if let Ok(seconds) = u64::try_from(info.modified)
-            && let Some(t) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
-        {
-            file.set_modified(t)?;
+        // Empty or already checkpointed stages did not pass the last write.
+        if base == info.size {
+            set_modified(&file, info)?;
+            profile::time("file_sync", || file.sync_all())?;
         }
-        profile::time("file_sync", || file.sync_all())?;
         profile::time("intent_commit", || {
             self.e.conn.execute(
             "UPDATE transfer_items SET state='publishing',digest=?,updated=unixepoch() WHERE id=?",

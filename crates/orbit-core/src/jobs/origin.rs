@@ -15,6 +15,21 @@ use std::{
 };
 
 pub(super) const FRAME: usize = 64 * 1024;
+
+// The I/O width is independent of the protocol limit and divides the
+// verification control interval. Only disposable stores allow experiments.
+pub(super) fn io_size(e: &Engine) -> usize {
+    if e.test_store
+        && let Some(kib) = std::env::var("ORBIT_BENCH_BUFFER_KIB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| matches!(n, 64 | 128 | 256 | 512 | 1024))
+    {
+        return kib * 1024;
+    }
+    256 * 1024
+}
+
 #[derive(Serialize, Deserialize, PartialEq)]
 pub(super) struct Info {
     pub version: String,
@@ -83,6 +98,7 @@ fn stream(
     mut file: File,
     grant: &str,
     range: &Range,
+    buf: &mut [u8],
     mut sink: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<blake3::Hash> {
     let before = info(&file, grant)?;
@@ -100,10 +116,9 @@ fn stream(
     }
     file.seek(SeekFrom::Start(range.offset))?;
     let mut left = range.count;
-    let mut buf = vec![0; FRAME];
     let mut digest = blake3::Hasher::new();
     while left > 0 {
-        let n = left.min(FRAME as u64) as usize;
+        let n = left.min(buf.len() as u64) as usize;
         profile::time("source_read", || file.read_exact(&mut buf[..n]))
             .map_err(|_| Error::Changed)?;
         profile::time("source_hash", || {
@@ -165,12 +180,15 @@ impl Engine {
         };
         wire::reply(&mut *tls, seq, Ok(json!({"count":range.count})))?;
         let mut sent = 0_i64;
-        let result = stream(file, &grant, range, |data| {
-            if self.source_grant(peer, &q)? != grant {
-                return Err(Error::Denied);
+        let mut buf = vec![0; io_size(self)];
+        let result = stream(file, &grant, range, &mut buf, |data| {
+            for part in data.chunks(FRAME) {
+                if self.source_grant(peer, &q)? != grant {
+                    return Err(Error::Denied);
+                }
+                profile::time("frame_write", || wire::frame(&mut *tls, part, FRAME))?;
+                sent += part.len() as i64;
             }
-            profile::time("frame_write", || wire::frame(&mut *tls, data, FRAME))?;
-            sent += data.len() as i64;
             Ok(())
         })
         .and_then(|digest| {
@@ -200,6 +218,8 @@ pub(super) struct Origin<'a> {
     job: &'a Job,
     session: Option<(Remote<'a>, Instant)>,
     last_use: Instant,
+    scratch: Vec<u8>,
+    width: usize,
 }
 
 impl<'a> Origin<'a> {
@@ -209,6 +229,8 @@ impl<'a> Origin<'a> {
             job,
             session: None,
             last_use: Instant::now(),
+            scratch: Vec::new(),
+            width: io_size(e),
         })
     }
     fn query(&self, path: &str, range: Option<Range>) -> Query {
@@ -228,6 +250,9 @@ impl<'a> Origin<'a> {
         }
     }
     fn session(&mut self) -> Result<&mut Remote<'a>> {
+        Ok(self.connection()?.0)
+    }
+    fn connection(&mut self) -> Result<(&mut Remote<'a>, &mut Vec<u8>)> {
         if self.session.as_ref().is_none_or(|(remote, opened)| {
             // Prefix rehash or final verification may take longer than the
             // server read deadline. Never get stuck retrying a stale socket.
@@ -256,7 +281,7 @@ impl<'a> Origin<'a> {
         self.last_use = Instant::now();
         self.session
             .as_mut()
-            .map(|s| &mut s.0)
+            .map(|s| (&mut s.0, &mut self.scratch))
             .ok_or(Error::Network)
     }
     pub fn inspect(&mut self, src: &str) -> Result<Info> {
@@ -311,25 +336,39 @@ impl<'a> Origin<'a> {
             count,
             version: before.version.clone(),
         };
+        self.scratch.resize(self.width, 0);
         if self.job.spec.source.is_none() {
-            return stream(open(self.e, &self.query(src, None))?, "", &range, sink);
+            return stream(
+                open(self.e, &self.query(src, None))?,
+                "",
+                &range,
+                &mut self.scratch,
+                sink,
+            );
         }
         let query = self.query(src, Some(range));
-        let peer = self.session()?;
+        let (peer, buf) = self.connection()?;
         let header = peer.call(Request::Source { query })?;
         if header["count"] != count {
             return Err(Error::Protocol);
         }
         let mut left = count;
+        let mut used = 0;
         loop {
-            let block = profile::time("frame_read", || wire::read_frame(&mut peer.tls, FRAME))?;
-            if block.is_empty() {
+            // Read directly into the next free slice. Even non-aligned
+            // short frames cannot exceed the negotiated frame bound.
+            let n = profile::time("frame_read", || {
+                wire::read_frame_into(&mut peer.tls, &mut buf[used..used + FRAME])
+            })?;
+            if n == 0 {
                 break;
             }
-            left = left
-                .checked_sub(block.len() as u64)
-                .ok_or(Error::Protocol)?;
-            sink(&block)?;
+            left = left.checked_sub(n as u64).ok_or(Error::Protocol)?;
+            used += n;
+            if buf.len() - used < FRAME || left == 0 {
+                sink(&buf[..used])?;
+                used = 0;
+            }
         }
         let trailer = wire::response(&mut peer.tls, peer.seq)?;
         if left != 0 {
@@ -505,14 +544,19 @@ impl Origin<'_> {
             }
             return Ok(hashes);
         }
-        let remote = self.session()?;
+        if self.scratch.is_empty() {
+            self.scratch.resize(FRAME, 0);
+        }
+        let (remote, buf) = self.connection()?;
         if remote.call(Request::SmallFiles { request })? != files.len() {
             return Err(Error::Protocol);
         }
         let mut index = 0;
         loop {
-            let bytes = profile::time("frame_read", || wire::read_frame(&mut remote.tls, FRAME))?;
-            if bytes.is_empty() {
+            let n = profile::time("frame_read", || {
+                wire::read_frame_into(&mut remote.tls, &mut buf[..FRAME])
+            })?;
+            if n == 0 {
                 break;
             }
             while files.get(index).is_some_and(|entry| entry.1.size == 0) {
@@ -520,11 +564,11 @@ impl Origin<'_> {
             }
             if files
                 .get(index)
-                .is_none_or(|entry| entry.1.size != bytes.len() as u64)
+                .is_none_or(|entry| entry.1.size != n as u64)
             {
                 return Err(Error::Protocol);
             }
-            sink(index, &bytes)?;
+            sink(index, &buf[..n])?;
             index += 1;
         }
         let trailer = wire::response(&mut remote.tls, remote.seq)?;

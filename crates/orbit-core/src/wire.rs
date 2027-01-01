@@ -112,13 +112,26 @@ pub(crate) fn frame(mut stream: impl Write, bytes: &[u8], max: usize) -> Result<
     stream.flush().map_err(|_| Error::Network)
 }
 
-pub(crate) fn read_frame(mut stream: impl Read, max: usize) -> Result<Vec<u8>> {
+fn frame_len(mut stream: impl Read, max: usize) -> Result<usize> {
     let mut header = [0; 4];
     stream.read_exact(&mut header).map_err(|_| Error::Network)?;
     let n = u32::from_be_bytes(header) as usize;
     if n > max {
         return Err(Error::Limit);
     }
+    Ok(n)
+}
+
+pub(crate) fn read_frame_into(mut stream: impl Read, buf: &mut [u8]) -> Result<usize> {
+    let n = frame_len(&mut stream, buf.len())?;
+    stream
+        .read_exact(&mut buf[..n])
+        .map_err(|_| Error::Network)?;
+    Ok(n)
+}
+
+pub(crate) fn read_frame(mut stream: impl Read, max: usize) -> Result<Vec<u8>> {
+    let n = frame_len(&mut stream, max)?;
     let mut body = vec![0; n];
     stream.read_exact(&mut body).map_err(|_| Error::Network)?;
     Ok(body)
@@ -155,6 +168,27 @@ pub(crate) fn call(mut stream: impl Read + Write, seq: u32, request: Request) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn borrowed_frame_checks_length_before_body_and_preserves_terminator() -> Result<()> {
+        let mut bytes = Vec::new();
+        frame(&mut bytes, b"abc", 3)?;
+        frame(&mut bytes, b"", 3)?;
+        let mut stream = bytes.as_slice();
+        let mut dst = [0; 3];
+        assert_eq!(read_frame_into(&mut stream, &mut dst)?, 3);
+        assert_eq!(&dst, b"abc");
+        assert_eq!(read_frame_into(&mut stream, &mut dst)?, 0);
+        assert!(matches!(
+            read_frame_into(bytes.as_slice(), &mut dst[..2]),
+            Err(Error::Limit)
+        ));
+        assert!(matches!(
+            read_frame_into(&bytes[..5], &mut dst),
+            Err(Error::Network)
+        ));
+        Ok(())
+    }
+
     #[test]
     fn framing_checks_size_sequence_and_version_before_dispatch() -> Result<()> {
         assert!(matches!(
