@@ -83,7 +83,21 @@ fn assert_legacy_data(conn: &Connection) -> Test {
 
 fn assert_upgraded(home: &Path) -> Test {
     let engine = Engine::open(home)?;
-    assert_eq!(engine.schema_version(), 4);
+    assert_eq!(engine.schema_version(), 5);
+    let events = engine.history_inspect("job-1", 0, 10)?;
+    assert_eq!(events["events"][0]["kind"], "legacy");
+    assert!(events["events"][1].is_null());
+    let history = engine.history(&orbit_core::HistoryQuery {
+        limit: 10,
+        ..Default::default()
+    })?;
+    assert!(
+        history["items"]
+            .as_array()
+            .expect("history field")
+            .iter()
+            .all(|x| x["digest"].is_null())
+    );
     drop(engine);
     let conn = database(home)?;
     assert_legacy_data(&conn)?;

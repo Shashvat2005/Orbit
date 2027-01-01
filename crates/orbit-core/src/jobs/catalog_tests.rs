@@ -182,3 +182,73 @@ fn skipped_and_conflicting_items_do_not_create_catalog_facts() -> Result<()> {
     assert_eq!(facts, (0, 0, 0));
     Ok(())
 }
+
+#[test]
+fn history_retains_failed_attempt_and_one_success_across_replay() -> Result<()> {
+    let lab = Lab::new()?;
+    disk::write(lab.roots[0].join("file.a_b.TXT"), b"some")?;
+    let dst = lab.roots[1].join("renamed");
+    disk::write(&dst, b"exists")?;
+    let spec = lab.submit(0, 1, "file.a_b.TXT", "renamed", Conflict::Fail)?;
+    assert_eq!(lab.run(&spec.id)?["state"], "failed");
+    disk::remove_file(&dst)?;
+    lab.e.transfer(TransferCommand::Control {
+        id: spec.id.clone(),
+        action: "retry".into(),
+        request_id: uuid("")?,
+        policy: None,
+    })?;
+    assert_eq!(lab.run(&spec.id)?["state"], "completed");
+    lab.e
+        .transfer(TransferCommand::Submit { spec: spec.clone() })?;
+    disk::remove_file(dst)?;
+    let timeline = lab.e.history_inspect(&spec.id, 0, 100)?;
+    let events = timeline["events"].as_array().ok_or(Error::Schema)?;
+    for outcome in ["failed", "retry", "completed"] {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e["kind"] == "item" && e["outcome"] == outcome)
+                .count(),
+            1,
+            "{events:?}"
+        );
+    }
+    assert_eq!(lab.e.history_inspect(&spec.id, 0, 1)?["next_offset"], 1);
+    assert_eq!(
+        lab.e.history_inspect(&spec.id, 1, 1)?["events"][0],
+        events[1]
+    );
+    let job = &timeline["job"];
+    let mut q = HistoryQuery {
+        from: job["created_at"].as_i64(),
+        until: Some(job["created_at"].as_i64().expect("history field") + 1),
+        direction: Some("local".into()),
+        device: Some(
+            job["destination_device"]
+                .as_str()
+                .expect("history field")
+                .into(),
+        ),
+        volume: Some(job["source_volume"].as_str().expect("history field").into()),
+        share: Some(lab.shares[1].to_string()),
+        extension: Some("txt".into()),
+        filename: Some("file.a_b.TXT".into()),
+        min_size: Some(4),
+        max_size: Some(4),
+        status: Some("failed".into()),
+        limit: 1,
+        digest: Some(blake3::hash(b"some").to_hex().to_string()),
+        ..Default::default()
+    };
+    assert_eq!(lab.e.history_list(&q)?["jobs"][0]["job_id"], spec.id);
+    let items = lab.e.history(&q)?;
+    assert_eq!(items["items"][0]["state"], "completed");
+    assert_eq!(items["items"][0]["dst"], "renamed");
+    assert!(items["next_offset"].is_null());
+    q.filename = Some("file.a%b.TXT".into());
+    assert!(lab.e.history(&q)?["items"][0].is_null());
+    q.limit = 101;
+    assert!(matches!(lab.e.history(&q), Err(Error::Limit)));
+    Ok(())
+}

@@ -44,6 +44,10 @@ pub enum TransferCommand {
     Inspect {
         id: String,
     },
+    Events {
+        id: String,
+        offset: u32,
+    },
     Items {
         id: String,
         offset: u32,
@@ -370,6 +374,25 @@ impl Engine {
                 }
                 Value::Array(rows)
             }
+            Events { id, offset } => {
+                // Use the same snapshot and live caller/epoch/authority check
+                // as inspection. No catalog IDs, paths or digests on the wire.
+                self.job(&id, caller)?;
+                let mut stmt = tx.prepare(
+                    "SELECT attempt,kind,outcome,at,reason,read_bytes,written,network_received
+                     FROM history_events WHERE job_id=? AND item_id IS NULL
+                     ORDER BY sequence LIMIT 17 OFFSET ?",
+                )?;
+                let mut events = stmt.query_map(params![id,offset], |r| Ok(json!({
+                    "attempt":r.get::<_,i64>(0)?, "kind":r.get::<_,String>(1)?,
+                    "outcome":r.get::<_,String>(2)?, "at":r.get::<_,i64>(3)?,
+                    "reason":r.get::<_,Option<String>>(4)?, "read_bytes":r.get::<_,Option<i64>>(5)?,
+                    "written":r.get::<_,Option<i64>>(6)?, "network_received":r.get::<_,Option<i64>>(7)?
+                })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                let next = (events.len() > 16).then(|| u64::from(offset) + 16);
+                events.truncate(16);
+                json!({"job_id":id,"scope":"job","events":events,"next_offset":next})
+            }
             Items { id, offset } => {
                 self.job(&id, caller)?;
                 let mut stmt = tx.prepare(
@@ -534,7 +557,14 @@ mod tests {
         )?;
         // Reconstruct the pre-migration catalog in the disposable profile.
         e.conn.execute_batch(
-            "DROP TABLE catalog_publications;
+            "DROP TRIGGER history_item;
+             DROP TRIGGER history_accept;
+             DROP TRIGGER history_state;
+             DROP TRIGGER history_control;
+             DROP VIEW job_inputs;
+             DROP TABLE history_events;
+             DROP TABLE job_snapshots;
+             DROP TABLE catalog_publications;
              DROP TABLE catalog_locations;
              DROP TABLE content_objects;
              DROP TABLE controls;
@@ -551,7 +581,7 @@ mod tests {
             e.grant_stamp("peer", "epoch", s.to_share, true)?,
             "revision"
         );
-        assert_eq!(e.schema_version(), 4);
+        assert_eq!(e.schema_version(), 5);
         e.check_catalog()
     }
 }
@@ -560,6 +590,8 @@ mod catalog;
 #[cfg(test)]
 mod catalog_tests;
 mod group;
+mod history;
+pub use history::HistoryQuery;
 pub(crate) mod origin;
 pub(crate) mod profile;
 #[cfg(test)]

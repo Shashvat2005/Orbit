@@ -47,7 +47,7 @@ fn migration_retains_a_populated_v1_catalog() -> Test {
     )?;
     drop(conn);
     let engine = Engine::open(tmp.path())?;
-    assert_eq!(engine.schema_version(), 4);
+    assert_eq!(engine.schema_version(), 5);
     assert_eq!(engine.device_id()?.to_string(), device);
     assert_eq!(engine.volumes()?[0].id.to_string(), volume);
     assert_eq!(

@@ -1,4 +1,5 @@
 mod control;
+mod history;
 mod transfers;
 use clap::{Parser, Subcommand};
 use orbit_core::{
@@ -30,6 +31,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Search this profile's destination-owned copy history.
+    History {
+        #[command(subcommand)]
+        action: history::Action,
+    },
     /// Manage persistent job records at the destination.
     Transfers {
         #[command(subcommand)]
@@ -193,6 +199,7 @@ fn run(cli: Cli) -> Result<(), Error> {
     }
     let device_id = engine.device_id()?;
     match cli.command {
+        Command::History { action } => history::run(&engine, action, json),
         Command::Transfers { action } => transfers::run(action, json, |cmd| engine.transfer(cmd)),
         Command::Control(commands) => control::run(&engine, commands, json),
         Command::Shares {

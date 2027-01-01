@@ -59,6 +59,12 @@ pub enum Action {
     },
     /// Show progress, execution state and any recovery reason.
     Inspect { id: String },
+    /// Read a page of the job's durable attempt and control events.
+    Events {
+        id: String,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
     /// Show up to eight entries and their individual outcomes.
     Items {
         id: String,
@@ -163,6 +169,30 @@ pub fn run(
             "",
         ),
         Action::Inspect { id } => emit(call(TransferCommand::Inspect { id })?, json, ""),
+        Action::Events { id, offset } => {
+            let page = call(TransferCommand::Events { id, offset })?;
+            if json {
+                println!("{page}");
+            } else if let Some(rows) = page["events"].as_array() {
+                println!(
+                    "Job {id_label} · UTC Unix seconds",
+                    id_label = page["job_id"]
+                );
+                for row in rows {
+                    println!(
+                        "{}  attempt {}  {}  {}",
+                        row["at"],
+                        row["attempt"],
+                        row["kind"].as_str().unwrap_or(""),
+                        row["outcome"].as_str().unwrap_or("")
+                    );
+                }
+                if let Some(next) = page["next_offset"].as_u64() {
+                    println!("Continue with --offset {next}");
+                }
+            }
+            Ok(())
+        }
         Action::Items { id, offset } => {
             emit(call(TransferCommand::Items { id, offset })?, json, "")
         }

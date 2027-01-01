@@ -235,6 +235,9 @@ def walkthrough(binary, extended=False):
         inspected = lab.run("a", "remote", lab.fp["c"], lab.addr["c"], "transfers", "inspect", jobid)
         if inspected.get("state") != "completed":
             raise AssertionError("completed job was not observable from its initiator")
+        timeline = lab.run("a", "remote", lab.fp["c"], lab.addr["c"], "transfers", "events", jobid)
+        assert timeline["events"][-1]["outcome"] == "completed"
+        assert all("digest" not in event and "item_id" not in event for event in timeline["events"])
         got = (lab.files("c", "c") / "received.bin").read_bytes()
         if got != payload or completed.get("verified") != len(payload):
             raise AssertionError("destination bytes or verification evidence did not match")
@@ -284,6 +287,10 @@ def _extended(lab, shares):
     assert final["state"] == "completed" and final["completed_items"] == 1
     assert (lab.files("c","c")/"retry.out").read_bytes() == b"retry" * 8192
     assert (lab.files("c","c-write")/"same-host.out").read_bytes() == b"S" * 16384
+
+    events = lab.run("a", "remote", lab.fp["c"], lab.addr["c"], "transfers", "events", ident)
+    assert sum(event["outcome"] == "completed" for event in events["events"]) == 1
+    lab.fail("b", "remote", lab.fp["c"], lab.addr["c"], "transfers", "events", ident)
 
     # Local-owner download from B, then a source-A upload into C. The incoming
     # upload is executed by C and follows C's route to A.
@@ -417,6 +424,7 @@ def _extended(lab, shares):
     _wait_checkpoint(lab, "c", revoke_id, 256 * 1024, 10)
     lab.run("c", "shares", "grant", shares["c"], lab.fp["a"])
     lab.wait("c", revoke_id, "waiting_authorization", timeout=10)
+    lab.fail("a", "remote", lab.fp["c"], lab.addr["c"], "transfers", "events", ident)
     if (lab.files("c", "c") / "revoked.out").exists():
         raise AssertionError("revoked transfer published a destination")
 
