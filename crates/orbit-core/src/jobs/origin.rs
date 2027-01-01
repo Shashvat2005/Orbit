@@ -15,6 +15,7 @@ use std::{
 };
 
 pub(super) const FRAME: usize = 64 * 1024;
+pub(super) const MAX_RANGE: u64 = 16 * 1024 * 1024;
 
 // The I/O width is independent of the protocol limit and divides the
 // verification control interval. Only disposable stores allow experiments.
@@ -106,7 +107,7 @@ fn stream(
         return Err(Error::Changed);
     }
     if range.count == 0
-        || range.count > 16 * 1024 * 1024
+        || range.count > MAX_RANGE
         || range
             .offset
             .checked_add(range.count)
@@ -203,6 +204,10 @@ impl Engine {
         profile::time("traffic_commit", || {
             self.conn.execute("UPDATE traffic SET sent=sent+?", [sent])
         })?;
+        if self.test_store && result.is_ok() && std::env::var_os("ORBIT_TEST_RANGE_TRACE").is_some()
+        {
+            eprintln!("ORBIT_RANGE {} {}", range.offset, range.count);
+        }
         wire::frame(&mut *tls, &[], FRAME)?;
         wire::reply(tls, seq, result)
     }

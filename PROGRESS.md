@@ -1,5 +1,7 @@
 # Orbit handoff · 2027-01-01
 
+**Phase 3P.4** keeps the default at 4 MiB. Explicit intervals up to 64 MiB use at most four independently verified 16 MiB ranges. `python3 -B scripts/checkpoint_recovery.py` killed C before and after the second commit at six widths. All 12 restarts requested exactly the durable offset, replaying one or zero intervals. The 128 MiB sweep reached 224 MiB/s remote and 259 MiB/s local at the largest override, with 64 MiB at risk of replay. Formatting, strict Clippy, Rust tests and release passed. Next run full regressions and release comparisons.
+
 **Phase 3P.3** keeps 64 KiB authenticated frames and reuses 256 KiB I/O buffers. Three 64 MiB samples per size put local and download engine medians at 360 and 460 ms, down from 378 and 483 ms with 64 KiB. The last stage sync covers data and timestamps together. All verification passes remain. Rust tests, strict Clippy, release and the five-size sweep passed. Next measure the durable interval and restart costs.
 
 **Phase 3P.2** groups up to 32 fresh siblings and 1 MiB behind three persistence boundaries. Each file retains a synced, verified stage and exclusive publication. The verification budget is eight across executor lanes. Strict Clippy, Rust tests, release, `python3 -B scripts/batch_recovery.py` and a mixed-version transfer from a phase-3 provider passed. Initial 100-file download engine time fell to 0.625 s with four workers. Next measure streaming buffers and checkpoint replay.

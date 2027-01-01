@@ -43,7 +43,7 @@ pub enum Action {
         /// Payload bytes per second. Zero disables pacing.
         #[arg(long, default_value_t = 0)]
         rate: u64,
-        /// Durable interval in KiB, from 256 to 16384.
+        /// Durable interval in KiB, from 256 to 65536. Larger values increase crash replay.
         #[arg(long, default_value_t = 4096)]
         checkpoint_kib: u32,
     },

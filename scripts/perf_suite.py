@@ -143,8 +143,8 @@ def main():
         parser.error("count must be 1..10000, size-kib nonnegative, and repeat positive")
     if args.mode in ("copy", "oneshot") and args.count != 1:
         parser.error("copy and oneshot modes require --count 1")
-    if args.checkpoint_kib < 1 or (args.buffer_kib is not None and args.buffer_kib < 1):
-        parser.error("checkpoint and buffer sizes must be positive")
+    if not 256 <= args.checkpoint_kib <= 65536:
+        parser.error("checkpoint-kib must be 256..65536")
     binary = args.binary.resolve()
     if not binary.is_file():
         parser.error(f"binary not found: {binary}")

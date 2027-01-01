@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::{net::SocketAddr, path::Path};
 use uuid::Uuid;
 
+const CHECKPOINT_KIB: std::ops::RangeInclusive<u32> = 256..=65536;
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Conflict {
@@ -187,7 +189,7 @@ impl Engine {
             return Err(Error::InvalidPath);
         }
         fs::components(Path::new(&spec.from))?;
-        if !(256..=16384).contains(&spec.checkpoint) || spec.rate > 1 << 40 {
+        if !CHECKPOINT_KIB.contains(&spec.checkpoint) || spec.rate > 1 << 40 {
             return Err(Error::Limit);
         }
         let authority = self.authority(&spec, caller)?;
@@ -428,6 +430,47 @@ mod tests {
             checkpoint: 256,
             policy: Conflict::Fail,
         })
+    }
+
+    #[test]
+    fn checkpoint_limits_and_queue_replay_do_not_create_extra_work() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut e = Engine::open(home.path())?;
+        let mut s = spec(&mut e)?;
+        let submit = |spec| e.transfer(TransferCommand::Submit { spec });
+        for invalid in [0, 255, 65537, u32::MAX] {
+            s.checkpoint = invalid;
+            assert!(matches!(submit(s.clone()), Err(Error::Limit)));
+        }
+        s.checkpoint = 65536;
+        for _ in 0..64 {
+            s.id = uuid("")?;
+            submit(s.clone())?;
+        }
+        // A duplicate is still idempotent when the queue is saturated.
+        assert_eq!(submit(s.clone())?["id"], s.id);
+        let old = s.id.clone();
+        s.id = uuid("")?;
+        assert!(matches!(submit(s.clone()), Err(Error::Limit)));
+        e.conn
+            .execute("UPDATE jobs SET state='failed' WHERE id=?", [&old])?;
+        submit(s)?;
+        assert!(matches!(
+            e.transfer(TransferCommand::Control {
+                id: old,
+                action: "retry".into(),
+                request_id: uuid("")?,
+                policy: None
+            }),
+            Err(Error::Limit)
+        ));
+        let active: i64 =
+            e.conn
+                .query_row("SELECT COUNT(*) FROM jobs WHERE state='queued'", [], |r| {
+                    r.get(0)
+                })?;
+        assert_eq!(active, 64);
+        Ok(())
     }
 
     #[test]

@@ -210,7 +210,20 @@ impl Run<'_> {
         Ok(())
     }
 
+    fn checkpoint_hold(&self, bytes: u64, point: &str) {
+        if self.e.test_store
+            && bytes == 2 * u64::from(self.job.spec.checkpoint) * 1024
+            && std::env::var("ORBIT_TEST_CHECKPOINT_HOLD").as_deref() == Ok(point)
+        {
+            eprintln!("ORBIT_CHECKPOINT {point}");
+            thread::sleep(Duration::from_secs(3));
+        }
+    }
+
     fn transfer_file(&self, item: &mut Item, origin: &mut Origin<'_>, info: &Info) -> Result<()> {
+        if !CHECKPOINT_KIB.contains(&self.job.spec.checkpoint) {
+            return Err(Error::Schema);
+        }
         let (mut file, mut hash) = if item.binding.is_none() {
             let tx = self.e.writer()?;
             self.check()?;
@@ -230,6 +243,7 @@ impl Run<'_> {
         let start = Instant::now();
         let base = item.offset;
         let mut scratch = vec![0; io_size(self.e)];
+        let mut ranges = Vec::with_capacity(4);
         while item.offset < info.size {
             self.check()?;
             self.parent(item)?;
@@ -243,15 +257,32 @@ impl Run<'_> {
             }
             let mut read = 0_i64;
             let mut written = 0_i64;
-            let source = origin.read(&item.src, info, item.offset, count, |data| {
-                read += data.len() as i64;
-                profile::time("stage_write", || file.write_all(data))?;
-                profile::time("prefix_hash", || {
-                    hash.update(data);
-                });
-                written += data.len() as i64;
+            // A logical durability interval contains at most four original
+            // protocol ranges. Save only their offsets, lengths and digests.
+            ranges.clear();
+            let end = item.offset + count;
+            let mut cursor = item.offset;
+            let source = (|| -> Result<()> {
+                while cursor < end {
+                    if cursor != item.offset {
+                        self.check()?;
+                        self.parent(item)?;
+                    }
+                    let len = (end - cursor).min(origin::MAX_RANGE);
+                    let digest = origin.read(&item.src, info, cursor, len, |data| {
+                        read += data.len() as i64;
+                        profile::time("stage_write", || file.write_all(data))?;
+                        profile::time("prefix_hash", || {
+                            hash.update(data);
+                        });
+                        written += data.len() as i64;
+                        Ok(())
+                    })?;
+                    ranges.push((cursor, len, digest));
+                    cursor += len;
+                }
                 Ok(())
-            });
+            })();
             let network = if self.job.spec.source.is_some() {
                 read
             } else {
@@ -261,19 +292,21 @@ impl Run<'_> {
                 self.e.conn.execute("UPDATE jobs SET read_bytes=read_bytes+?,network_received=network_received+?,written=written+? WHERE id=?",
                     params![read,network,written,self.job.spec.id])?;
             }
-            let digest = source?;
-            if item.offset + count == info.size {
+            source?;
+            if end == info.size {
                 set_modified(&file, info)?;
             }
             profile::time("file_sync", || file.sync_all())?;
-            if self
-                .hash_into(&mut file, item.offset, count, &mut scratch)?
-                .finalize()
-                != digest
-            {
-                return Err(Error::Verification);
+            for &(offset, len, digest) in &ranges {
+                if self
+                    .hash_into(&mut file, offset, len, &mut scratch)?
+                    .finalize()
+                    != digest
+                {
+                    return Err(Error::Verification);
+                }
             }
-            item.offset += count;
+            item.offset = end;
             item.digest = Some(hash.finalize().to_hex().to_string());
             let bytes = item.offset - base;
             let speed = (bytes as f64 / start.elapsed().as_secs_f64()) as i64;
@@ -282,8 +315,9 @@ impl Run<'_> {
             } else {
                 speed
             };
+            self.checkpoint_hold(bytes, "before");
             let tx = self.e.writer()?;
-            self.e.revalidate(self.job)?;
+            self.check()?;
             tx.execute(
                 "UPDATE transfer_items SET offset=?,digest=?,updated=unixepoch() WHERE id=?",
                 params![item.offset as i64, item.digest, item.id],
@@ -291,6 +325,7 @@ impl Run<'_> {
             tx.execute("UPDATE jobs SET reserved=?,read_bytes=read_bytes+?,network_received=network_received+?,written=written+?,speed=?,retries=0 WHERE id=?",
                 params![(info.size-item.offset) as i64,read,network,written,speed,self.job.spec.id])?;
             profile::time("checkpoint_commit", || tx.commit())?;
+            self.checkpoint_hold(bytes, "after");
             self.pace(start, bytes)?;
         }
         let digest = hash.finalize();
