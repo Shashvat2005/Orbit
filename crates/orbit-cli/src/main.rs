@@ -515,7 +515,7 @@ fn error_exit_code(error: &Error) -> u8 {
         Error::Credential | Error::Invitation => 11,
         Error::Cancelled => 130,
         Error::Verification | Error::Changed => 8,
-        Error::Published => 9,
+        Error::Published | Error::PublicationPending => 9,
     }
 }
 
@@ -543,6 +543,7 @@ fn report_error(error: &Error, json: bool) {
         Error::Verification => "verification",
         Error::Cancelled => "cancelled",
         Error::Published => "published_sync_failed",
+        Error::PublicationPending => "publication_pending",
     };
     let message = error.to_string();
     if json {

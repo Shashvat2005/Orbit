@@ -131,6 +131,8 @@ pub enum Error {
     Verification,
     #[error("file published but directory sync failed, inspect before retrying")]
     Published,
+    #[error("publication result pending durable catalog reconciliation")]
+    PublicationPending,
     #[error("local database format is invalid or unsupported")]
     Schema,
     #[error("local database operation failed")]

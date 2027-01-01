@@ -1,6 +1,7 @@
 //! Filesystem durability precedes SQLite progress. The publication intent
 //! survives a crash on either side of the exclusive rename.
 use super::{
+    catalog::VerifiedFile,
     origin::{Info, Origin, io_size},
     scheduler::{Item, Run},
     *,
@@ -329,19 +330,16 @@ impl Run<'_> {
             self.pace(start, bytes)?;
         }
         let digest = hash.finalize();
-        if file.metadata()?.len() != info.size
-            || self
-                .hash_into(&mut file, 0, info.size, &mut scratch)?
-                .finalize()
-                != digest
-        {
-            return Err(Error::Verification);
-        }
         // Empty or already checkpointed stages did not pass the last write.
         if base == info.size {
             set_modified(&file, info)?;
             profile::time("file_sync", || file.sync_all())?;
         }
+        let verified = VerifiedFile::check(&file.metadata()?, info.size, digest, || {
+            Ok(self
+                .hash_into(&mut file, 0, info.size, &mut scratch)?
+                .finalize())
+        })?;
         profile::time("intent_commit", || {
             self.e.conn.execute(
             "UPDATE transfer_items SET state='publishing',digest=?,updated=unixepoch() WHERE id=?",
@@ -351,16 +349,14 @@ impl Run<'_> {
         if origin.inspect(&item.src)? != *info {
             return Err(Error::Changed);
         }
-        self.publish(item)
+        self.publish(item, Some(verified))
     }
 
-    pub(super) fn publish(&self, item: &Item) -> Result<()> {
+    fn publish(&self, item: &Item, verified: Option<VerifiedFile>) -> Result<()> {
         let _scope = profile::span("publish");
         let tx = self.e.writer()?;
         let parent = self.rename_stage(item)?;
-        self.finish(item, &parent)?;
-        profile::time("finish_commit", || tx.commit())?;
-        Ok(())
+        self.finish(tx, item, &parent, verified)
     }
 
     // Caller holds the publication transaction and syncs both directories
@@ -387,14 +383,28 @@ impl Run<'_> {
         Ok(parent)
     }
 
-    fn finish(&self, item: &Item, parent: &File) -> Result<()> {
+    fn finish(
+        &self,
+        tx: rusqlite::Transaction<'_>,
+        item: &Item,
+        parent: &File,
+        verified: Option<VerifiedFile>,
+    ) -> Result<()> {
         profile::time("dir_sync", || parent.sync_all())
             .and_then(|()| profile::time("dir_sync", || self.e.staging.sync_all()))
             .map_err(|_| Error::Published)?;
-        self.e.conn.execute(
-            "UPDATE transfer_items SET state=CASE WHEN directory THEN 'listing' ELSE 'completed' END,updated=unixepoch() WHERE id=?",
-            [&item.id],
-        )?;
+        if item.directory {
+            tx.execute(
+                "UPDATE transfer_items SET state='listing',updated=unixepoch() WHERE id=?",
+                [&item.id],
+            )?;
+        } else {
+            verified
+                .ok_or(Error::PublicationPending)?
+                .complete(&tx, self.job, item)
+                .map_err(|_| Error::PublicationPending)?;
+        }
+        profile::time("finish_commit", || tx.commit()).map_err(|_| Error::PublicationPending)?;
         Ok(())
     }
 
@@ -408,28 +418,38 @@ impl Run<'_> {
         }
         // The source may already be offline. Only the committed destination
         // identity AND digest can prove that the rename succeeded.
-        if item.directory {
-            matches_binding(
-                &fs::child(parent, leaf(&item.dst)?).map_err(|_| Error::Published)?,
-                binding,
-            )?;
-            self.finish(item, parent)?;
-            return Ok(true);
+        let (verified, snapshot) = if item.directory {
+            (None, None)
+        } else {
+            let mut file = fs::regular(parent, leaf(&item.dst)?).map_err(|_| Error::Published)?;
+            matches_binding(&file, binding)?;
+            let expected =
+                blake3::Hash::from_hex(item.digest.as_deref().ok_or(Error::Verification)?)
+                    .map_err(|_| Error::Verification)?;
+            let before = crate::copy::Snapshot::of(&file)?;
+            let proof = VerifiedFile::check(&file.metadata()?, item.size, expected, || {
+                Ok(self.hash(&mut file, 0, item.size)?.finalize())
+            })?;
+            (Some(proof), Some(before))
+        };
+        // Keep the potentially long recovery read outside the writer lock.
+        // Revalidate the live parent and name before accepting the result.
+        let tx = self.e.writer()?;
+        self.check()?;
+        let parent = self.parent(item)?;
+        let target = if item.directory {
+            fs::child(&parent, leaf(&item.dst)?)
+        } else {
+            fs::regular(&parent, leaf(&item.dst)?)
         }
-        let mut file = fs::regular(parent, leaf(&item.dst)?).map_err(|_| Error::Published)?;
-        matches_binding(&file, binding)?;
-        if file.metadata()?.len() != item.size
-            || item.digest.as_deref()
-                != Some(
-                    self.hash(&mut file, 0, item.size)?
-                        .finalize()
-                        .to_hex()
-                        .as_str(),
-                )
+        .map_err(|_| Error::Published)?;
+        matches_binding(&target, binding)?;
+        if let Some(before) = snapshot
+            && crate::copy::Snapshot::of(&target)? != before
         {
             return Err(Error::Verification);
         }
-        self.finish(item, parent)?;
+        self.finish(tx, item, &parent, verified)?;
         Ok(true)
     }
 
@@ -562,7 +582,7 @@ impl Run<'_> {
                 params![binding, item.id],
             )?;
             item.binding = Some(binding);
-            return self.publish(item);
+            return self.publish(item, None);
         }
         let binding = item.binding.clone().ok_or(Error::Schema)?;
         if exists(&self.e.staging, stage_name(&binding)?.as_ref())? {
@@ -571,7 +591,7 @@ impl Run<'_> {
                 "UPDATE transfer_items SET state='publishing' WHERE id=?",
                 [&item.id],
             )?;
-            return self.publish(item);
+            return self.publish(item, None);
         }
         let dir = fs::child(parent, leaf(&item.dst)?)?;
         matches_binding(&dir, &binding)?;

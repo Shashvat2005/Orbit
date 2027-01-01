@@ -13,6 +13,12 @@ cargo build --locked --release --example storage_bench
 
 The check script runs format verification, strict workspace Clippy over all targets, workspace tests and a release build. The separate opt-in TLS tests bind 127.0.0.1 on an ephemeral port and use independent temporary catalogs in one process. They neither install trust roots nor persist credentials. All filesystem fixtures are generated inside temporary homes. Only the macOS mount table is read outside these fixtures for native enumeration.
 
+## Phase 3H.1–3H.2
+
+Run `source scripts/env.sh`, then `cargo test --locked -p orbit-core --test catalog_migration` and `cargo test --locked -p orbit-core --lib jobs::`. The generated fixtures cover rollback, legacy data, full digest constraints, same-path replacement, replay, cancellation and a catalog failure after rename. Run `./scripts/check.sh` before using the release labs.
+
+`python3 -B scripts/batch_recovery.py` now checks the owner’s generated SQLite catalog read-only at each kill and after restart. Use Python with SQLite 3.37 or newer for STRICT tables. For mixed versions, pass `--phase3-binary PATH` to initialize B with its own v3 binary before upgrading it. Never open a v4 profile with an old binary. See [targeted results](PHASE-3H-RESULTS.md).
+
 ## Phase 3P
 
 Run the check script and opt-in Rust tests above. Use the following release labs in order. Every node uses a generated temporary HOME and test credentials. The grouped publication and checkpoint labs deliberately kill their own children. For mixed-version validation, optionally add `--phase3-binary PATH` to the batch lab using a trusted release binary built at `phase-3`.

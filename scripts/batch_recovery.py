@@ -6,6 +6,8 @@ import argparse
 import json
 from pathlib import Path
 import select
+import sqlite3
+from contextlib import closing
 import time
 import uuid
 
@@ -40,6 +42,23 @@ def tree(path: Path) -> dict[str, bytes]:
             for p in sorted(path.rglob("*")) if p.is_file()}
 
 
+def check_publications(lab, jobid, expected):
+    # Only inspect C's generated database. No catalog query goes over the wire.
+    db = lab.home / ".orbit-dev" / "profiles" / "c" / "catalog.sqlite3"
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        count, valid = conn.execute("""
+            SELECT count(*), coalesce(sum(i.state='completed' AND i.directory=0
+                AND c.size=i.size AND hex(c.digest)=upper(i.digest)
+                AND l.relative_path=CAST(i.dst AS BLOB) AND l.volume_id=s.volume),0)
+            FROM catalog_publications p JOIN transfer_items i ON i.id=p.item_id
+            JOIN jobs j ON j.id=i.job JOIN shares s ON s.id=j.destination
+            JOIN content_objects c ON c.id=p.content_id
+            JOIN catalog_locations l ON l.id=p.location_id WHERE i.job=?
+        """, (jobid,)).fetchone()
+    if count != expected or valid != expected:
+        raise AssertionError("wrong publication count, digest, location or state")
+
+
 def assert_complete(lab: Lab, jobid: str, dest: Path, expected: dict[str, bytes]):
     done = lab.wait("c", jobid, "completed", timeout=35)
     actual = tree(dest)
@@ -47,6 +66,7 @@ def assert_complete(lab: Lab, jobid: str, dest: Path, expected: dict[str, bytes]
         raise AssertionError(f"recovery mismatch: files={len(actual)}, verified={done.get('verified')}")
     if len(actual) != COUNT:
         raise AssertionError(f"unexpected duplicate or missing entries: {len(actual)}")
+    check_publications(lab, jobid, COUNT)
     return done
 
 
@@ -87,6 +107,7 @@ def complete_kill_case(lab, shares, slot, files, boundary):
     name = f"recovered-{boundary}"
     jobid = held_transfer(lab, shares, slot, name, boundary)
     lab.stop("c", kill=True)  # Actual process SIGKILL after the C worker marker.
+    check_publications(lab, jobid, 0)
     lab.start("c")
     lab.route("c", "b", "b")
     done = assert_complete(lab, jobid, lab.files("c", "c") / name, files)
@@ -119,6 +140,7 @@ def prepared_controls(lab, shares, slot, files):
         jobid = held_transfer(lab, shares, slot, name, "verifying")
         control(lab, jobid, action)
         lab.wait("c", jobid, terminal, timeout=10)
+        check_publications(lab, jobid, 0)
         if tree(lab.files("c", "c") / name):
             raise AssertionError("group was published after an accepted control")
         if action == "pause":
@@ -152,6 +174,7 @@ def partial_edges(lab, shares, slot):
         else:
             (dest / name).write_bytes(b"keep-existing-target")
         result = lab.wait("c", jobid, "partial", timeout=35)
+        check_publications(lab, jobid, COUNT - 1)
         if result.get("state") != "partial":
             raise AssertionError(f"{kind} did not produce a partial job")
         if kind == "source-mutation":
@@ -199,6 +222,7 @@ def revoke_between_frames(lab, shares, slot):
     # Remove A's additional grant while C's authenticated stream is still live.
     lab.run("b", "shares", "ungrant", shares["b"], lab.fp["a"])
     lab.wait("c", jobid, "waiting_authorization", timeout=15)
+    check_publications(lab, jobid, 0)
     if lab.run("b", "transfers", "traffic")["sent"] != sent + SIZE:
         raise AssertionError("source continued past the first frame")
     if tree(lab.files("c", "c") / "interrupted-read"):
@@ -209,25 +233,31 @@ def revoke_between_frames(lab, shares, slot):
     lab.route("c", "b", "b")
 
 
-def old_provider(lab, shares, slot, expected, binary):
-    lab.stop("b")
-    current = lab.binary
-    lab.binary = binary.resolve()
-    try:
-        lab.start("b")
-    finally:
-        lab.binary = current
-    lab.route("c", "b", "b")
+class VersionedLab(Lab):
+    # A legacy provider must create its own v3 profile. Never hand a v4
+    # catalog to a process that cannot open it.
+    legacy = None
+
+    def _cmd(self, profile, *args):
+        cmd = super()._cmd(profile, *args)
+        if profile == "b" and self.legacy:
+            cmd[0] = str(self.legacy)
+        return cmd
+
+
+def old_provider(lab, shares, slot, expected):
     jobid, _ = lab.submit_direct("a", "c", shares["b"], slot, shares["c"],
                                  "compat", source="b")
     assert_complete(lab, jobid, lab.files("c", "c") / "compat", expected)
     lab.stop("b")
+    lab.legacy = None
     lab.start("b")
     lab.route("c", "b", "b")
 
 
 def run(binary: Path, phase3: Path | None):
-    with Lab(binary) as lab:
+    with VersionedLab(binary) as lab:
+        lab.legacy = phase3.resolve() if phase3 else None
         for profile in "abc":
             lab.init(profile)
         for left, right in (("a", "b"), ("a", "c"), ("b", "c")):
@@ -240,7 +270,7 @@ def run(binary: Path, phase3: Path | None):
         files = make_source(lab, "batch-source")
 
         if phase3:
-            old_provider(lab, shares, "batch-source", files, phase3)
+            old_provider(lab, shares, "batch-source", files)
         revoke_between_frames(lab, shares, "batch-source")
         # C must be fresh for each marker so exactly one transfer is held.
         for boundary in BOUNDARIES:

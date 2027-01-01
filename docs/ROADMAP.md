@@ -11,12 +11,13 @@
 | 3.5 | Incremental directories, explicit conflicts, partial success and failed-item retry. |
 | 3.6 | [Failure injection, bounded release measurements and operational limits](PHASE-3-RESULTS.md). The Phase 3 gate covers the macOS sandbox and loopback. |
 | 3P | [Profiling, small-file groups, bounded streaming and checkpoint replay](PHASE-3P-RESULTS.md). Validated on generated macOS loopback workloads. Keep the 4 MiB default pending cross-platform evidence. |
+| 3H | [Catalog and transfer intelligence](CATALOG.md). Schema and digest reuse are complete through 3H.2. Resume with persistent transfer history before location queries, integrity verification and scale validation. |
 | 3C | Cross-platform compatibility validation. Start with Linux build and generated fixture tests. Validate Windows name/reparse handling, native credentials, storage identity, sync, locking, no-replace behavior and restart on each target. Keep physical storage testing separately authorized. |
 | 3D | Impeccable project context, brand and logo directions, three rendered desktop and mobile concepts, critique and user selection. Establish DESIGN.md and Flutter tokens. Follow the [design brief](DESIGN-BRIEF.md). |
 | 4 | Independent desktop daemon, authenticated local IPC, production desktop Flutter application, mount events and native adapters. Validate job survival after UI closure. |
 | 5 | Internet P2P, encrypted relay fallback, outage behavior and egress budgets. |
 | 6 | iOS and Android client-only interfaces, permissions and platform-specific background constraints. |
 | 7 | Photo archival, originals and associated resources, verification and separately confirmed cleanup. |
-| 8 | Unified search and optional incremental, interruptible indexing. Browsing stays independent of indexing. |
-| 9 | Selective redundancy and distributed storage with explicit user policy. |
+| 8 | Distributed catalog synchronization with explicit authority, privacy and conflict handling. Keep browsing independent of indexing. |
+| 9 | Storage redundancy and recovery with explicit user policy. |
 | 10 | Performance, accessibility, platform consistency, commercial readiness and full Impeccable audit. Use Impeccable throughout frontend phases. |

@@ -1,6 +1,17 @@
 # Orbit handoff · 2027-01-01
 
-**Phase 3H.1 complete.** Schema v4 adds compact whole-file identities, volume-relative location keys and item-linked publication evidence. No backfill or path scan. Generated v1–v3 upgrade, rollback and retry, schema constraint and existing storage tests passed. Next wire `jobs/catalog.sql` into the existing scalar, grouped and recovered finish transactions. Stop after 3H.2 this session. No phase-3h tag.
+**Pause after Phase 3H.2. Resume with 3H.3 only in a new session.** Baseline `phase-3p` remains `dccbad0`. The two new commits are local. Do not create `phase-3h` until the whole milestone passes validation. [Catalog design](docs/CATALOG.md) · [Interim results](docs/PHASE-3H-RESULTS.md)
+
+- **3H.1 · `b8d1c6c`** adds three STRICT v4 tables in `crates/orbit-core/src/jobs/catalog.sql`. V1–v3 upgrades preserve earlier records and leave these tables empty. No historical backfill or path scans. Older binaries cannot open a v4 profile.
+- **3H.2** reuses the full BLAKE3 readback through `jobs/catalog.rs`. Scalar, grouped and recovered publications commit item success and catalog evidence together. Paths are volume-relative bytes. Existing item and job IDs retain attribution. Foreground one-shot commands, CLI and network catalog queries are outside this scope.
+- **Gate** · format, strict Clippy, release, 60 default and 5 opt-in Rust tests. The extended three-node, recovery and grouped publication labs passed. Three 1,000 × 1 KiB downloads per build showed median 5.054 → 5.170 s with unchanged commit and sync counts. No 10,000-file run this session.
+
+## Remaining Phase 3H
+
+1. **3H.3 · Persistent history.** Start from `jobs/mod.rs` acceptance and controls, `jobs/scheduler.rs` claim and settle, recovery intents and `catalog_publications.item_id`. Distinguish job, attempt, immutable event and successful file. Preserve legacy outcomes with unknown digests. Record stable source, controller and owner attribution, path snapshots, UTC times, available byte counts and failure/verification outcomes. Handle retries and lost acknowledgements exactly once. Add bounded indexed filters, pagination, item expansion and local human/JSON history views. Keep controller access limited to current authorized scope after reconnect. Avoid new commits per file.
+2. **3H.4 · Location and lookup.** Build authorized last-observation views and exact-content lookup by content, item or selected sandbox file. Handle reattachment, replacement, aliases, ambiguous volume IDs and duplicates without claiming present availability, protection or reclaimable space. No automatic skipping or deletion.
+3. **3H.5 · Explicit verification and statistics.** Add bounded cancellable verification, progress, independent expected versus observed facts and stale, missing, changed, inaccessible and offline states. Expose privacy-scoped catalog commands and logical protection counts. No background scans or global remote hash queries.
+4. **3H.6 · Validation.** Cover remaining authorization, disconnect, rename, recovery, concurrency and pagination cases. Measure database, WAL, indexes, query plans and latency on generated 1k, 10k and 100k records. Compare the full release transfer matrix to `phase-3p` including 10,000 small files and larger files. Finish the docs and CLI walkthrough, run all gates and only then tag `phase-3h`.
 
 **Phase 3P complete for generated macOS sandbox storage and loopback.** [Results, methodology and replay bounds](docs/PHASE-3P-RESULTS.md) · [Operations](docs/TRANSFERS.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md)
 
@@ -46,4 +57,4 @@ python3 -B scripts/perf_suite.py --mode download --count 100 --repeat 3
 | 3P.5 | `155c337` | Live revocation, grouped fault injection, mixed-version and resource validation |
 | 3P | `phase-3p` | Measurements, regression record and Phase 3C handoff |
 
-This milestone was published to GitHub on `origin/master` with the original annotated baseline tags preserved.
+Phase 3P was published to GitHub on `origin/master` with the original annotated baseline tags preserved.

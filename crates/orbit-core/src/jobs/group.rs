@@ -2,6 +2,7 @@
 //! registered empty stages -> verified publication intents -> synced results.
 //! The ordinary per-item path recovers every intermediate state.
 use super::{
+    catalog::VerifiedFile,
     origin::{FRAME, Info, Origin},
     scheduler::{Item, Run},
     stream::{exists, leaf, portable_path},
@@ -22,6 +23,7 @@ struct Member {
     source: Info,
     stage: File,
     digest: blake3::Hash,
+    verified: Option<VerifiedFile>,
 }
 
 impl Member {
@@ -31,15 +33,18 @@ impl Member {
         // Data and timestamps have both been set before the single file sync.
         // Each member is exactly one whole verified range.
         file.sync_all()?;
-        if file.metadata()?.len() != self.source.size {
-            return Err(Error::Verification);
-        }
-        file.rewind()?;
-        let bytes = &mut buf[..self.source.size as usize];
-        file.read_exact(bytes)?;
-        if blake3::hash(bytes) != self.digest {
-            return Err(Error::Verification);
-        }
+        let metadata = file.metadata()?;
+        self.verified = Some(VerifiedFile::check(
+            &metadata,
+            self.source.size,
+            self.digest,
+            || {
+                file.rewind()?;
+                let bytes = &mut buf[..self.source.size as usize];
+                file.read_exact(bytes)?;
+                Ok(blake3::hash(bytes))
+            },
+        )?);
         Ok(())
     }
 }
@@ -170,6 +175,7 @@ impl Run<'_> {
                 source,
                 stage,
                 digest: blake3::hash(&[]),
+                verified: None,
             });
         }
         profile::time("dir_sync", || self.e.staging.sync_all())?;
@@ -230,12 +236,13 @@ impl Run<'_> {
             .map_err(|_| Error::Published)?;
         self.hold_group("synced");
         for file in files {
-            tx.prepare_cached(
-                "UPDATE transfer_items SET state='completed',updated=unixepoch() WHERE id=?",
-            )?
-            .execute([&file.item.id])?;
+            file.verified
+                .as_ref()
+                .ok_or(Error::PublicationPending)?
+                .complete(&tx, self.job, &file.item)
+                .map_err(|_| Error::PublicationPending)?;
         }
-        profile::time("finish_commit", || tx.commit())?;
+        profile::time("finish_commit", || tx.commit()).map_err(|_| Error::PublicationPending)?;
         Ok(())
     }
 

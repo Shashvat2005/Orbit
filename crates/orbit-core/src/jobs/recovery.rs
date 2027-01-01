@@ -120,6 +120,13 @@ fn interrupted_rename_reconciles_without_copy_or_clobber() -> Result<()> {
         let s = lab.run()?;
         assert_eq!(s["state"], if replace { "failed" } else { "completed" });
         assert_eq!(s["read_bytes"], 0);
+        let n: i64 =
+            lab.e
+                .conn
+                .query_row("SELECT count(*) FROM catalog_publications", [], |r| {
+                    r.get(0)
+                })?;
+        assert_eq!(n, i64::from(!replace));
         assert_eq!(
             disk::read(target)?,
             if replace { b"attack" } else { b"sample" }
@@ -294,7 +301,10 @@ fn before_rename_resume_and_late_collision_preserve_both_files() -> Result<()> {
     };
     let item = run.next()?.ok_or(Error::Missing)?;
     disk::write(lab.root.join("out"), b"racer")?;
-    assert!(matches!(run.publish(&item), Err(Error::Conflict)));
+    {
+        let _tx = lab.e.writer()?;
+        assert!(matches!(run.rename_stage(&item), Err(Error::Conflict)));
+    }
     assert_eq!(disk::read(&stage)?, b"original");
     assert_eq!(disk::read(lab.root.join("out"))?, b"racer");
     disk::rename(lab.root.join("out"), lab.root.join("other"))?;
@@ -460,6 +470,92 @@ fn grouped_members_respect_byte_cap_and_recover_missing_and_corrupt_stages() -> 
     assert_eq!(status["verified"], 655360);
     for i in 0..10_u8 {
         assert_eq!(disk::read(parent.join(i.to_string()))?, vec![i; 65536]);
+    }
+    Ok(())
+}
+
+#[test]
+fn prefix_and_cancel_never_create_a_publication() -> Result<()> {
+    let lab = Fixture::new(b"prefix and uncommitted suffix")?;
+    lab.interrupt(6)?;
+    lab.e.transfer(TransferCommand::Control {
+        id: lab.id.clone(),
+        action: "cancel".into(),
+        request_id: uuid("")?,
+        policy: None,
+    })?;
+    lab.e.recover_jobs()?;
+    assert_eq!(lab.e.status(&lab.id, None)?["state"], "cancelled");
+    assert!(!lab.root.join("out").exists());
+    assert_eq!(
+        lab.e
+            .conn
+            .query_row("SELECT count(*) FROM content_objects", [], |r| r
+                .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_catalog_insert_rolls_back_the_whole_finish_and_reconciles_without_copy() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    for grouped in [false, true] {
+        let lab = Fixture::new(b"single")?;
+        let input = lab.root.join("in");
+        let output = lab.root.join("out");
+        if grouped {
+            disk::remove_file(&input)?;
+            disk::create_dir(&input)?;
+            for name in ["a", "b", "c"] {
+                disk::write(input.join(name), name)?;
+            }
+        }
+        // Fail the second insert in a group after one member's triggers fired.
+        let fail_after = i64::from(grouped);
+        lab.e.conn.execute_batch(&format!(
+            "CREATE TEMP TRIGGER reject_fact BEFORE INSERT ON catalog_publications
+             WHEN (SELECT count(*) FROM catalog_publications)={fail_after}
+             BEGIN SELECT RAISE(ABORT,'test'); END;"
+        ))?;
+        let pending = lab.run()?;
+        assert_eq!(pending["state"], "waiting_storage");
+        assert_eq!(pending["verified"], 0);
+        let n = if grouped { 3 } else { 1 };
+        let count = |query: &str| lab.e.conn.query_row(query, [], |r| r.get::<_, i64>(0));
+        assert_eq!(
+            count("SELECT count(*) FROM transfer_items WHERE state='publishing'")?,
+            n
+        );
+        assert_eq!(count("SELECT count(*) FROM catalog_publications")?, 0);
+        assert_eq!(count("SELECT count(*) FROM catalog_locations")?, 0);
+        assert_eq!(count("SELECT count(*) FROM content_objects")?, 0);
+        let target = if grouped { output.join("b") } else { output };
+        let inode = disk::metadata(&target)?.ino();
+        // No source is available at reconciliation. Only the original
+        // verified and still-bound destination can satisfy this intent.
+        disk::rename(input, lab.root.join("offline"))?;
+        lab.e
+            .conn
+            .execute_batch("DROP TRIGGER reject_fact; UPDATE jobs SET due=0;")?;
+        let done = lab.run()?;
+        assert_eq!(done["state"], "completed");
+        assert_eq!(pending["read_bytes"], done["read_bytes"]);
+        assert_eq!(disk::metadata(&target)?.ino(), inode);
+        assert_eq!(count("SELECT count(*) FROM catalog_publications")?, n);
+        let digest: Vec<u8> = lab.e.conn.query_row(
+            "SELECT c.digest FROM catalog_publications p
+             JOIN content_objects c ON c.id=p.content_id
+             JOIN catalog_locations l ON l.id=p.location_id WHERE l.relative_path=?",
+            [if grouped {
+                b"out/b".as_slice()
+            } else {
+                b"out".as_slice()
+            }],
+            |r| r.get(0),
+        )?;
+        assert_eq!(digest, blake3::hash(&disk::read(target)?).as_bytes());
+        lab.e.check_catalog()?;
     }
     Ok(())
 }

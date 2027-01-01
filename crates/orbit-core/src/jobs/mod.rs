@@ -556,6 +556,9 @@ mod tests {
     }
 }
 
+mod catalog;
+#[cfg(test)]
+mod catalog_tests;
 mod group;
 pub(crate) mod origin;
 pub(crate) mod profile;

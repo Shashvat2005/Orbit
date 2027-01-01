@@ -25,6 +25,8 @@ Without a profile the original catalog stays in place. Add `--profile NAME` to i
 
 Creating real credentials requires explicit `device init --keychain` on macOS. `--test-store` selects disposable plaintext files only under an isolated temporary home. Never use those test keys for valuable data. See [identity and pairing](docs/decisions/004-identity.md).
 
+Phase 3H.1–3H.2 record destination-side publication evidence for newly completed durable files. Existing one-shot commands are unchanged. Catalog queries and history commands are still pending. See the [scoped validation results](docs/PHASE-3H-RESULTS.md).
+
 ## Try persistent transfers
 
 ```sh

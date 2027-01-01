@@ -26,6 +26,10 @@
 - Timing, buffer, concurrency and fault-injection environment switches for the transfer labs require `--test-store`. Timings may contain job IDs and offsets. Keep raw traces local.
 - Only generated local sandbox storage is supported. The private profile catalog contains relative names, peer routes, job history and digests. Protect the entire directory including temporary data and SQLite sidecars. There is no additional at-rest encryption.
 
+## Catalog privacy
+
+The v4 destination profile stores full content digests, volume-relative path bytes, modification times and transfer associations. Protect the private catalog and its sidecars. These observations grant no filesystem or remote access. No catalog queries, peer-wide hash checks or replication were added. Publication errors report a generic pending result without names or digests. Historical volume and device IDs can outlive authorization. Future views must check current permissions independently.
+
 ## Recovery
 
 | Observation | Response |

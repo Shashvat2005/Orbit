@@ -185,6 +185,7 @@ impl Run<'_> {
                 | Error::Duplicate
                 | Error::Corrupt
                 | Error::Published
+                | Error::PublicationPending
                 | Error::Io(_),
             ) => "waiting_storage",
             Err(_) => "failed",
