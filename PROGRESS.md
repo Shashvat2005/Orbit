@@ -1,26 +1,20 @@
 # Orbit handoff · 2027-01-01
 
-**Phase 3H in progress.** Verified baseline `phase-3p` at `dccbad0`. Local commits only. [Catalog design](docs/CATALOG.md) · [Results](docs/PHASE-3H-RESULTS.md)
+**Phase 3H complete for generated macOS sandbox storage and loopback.** [Catalog behavior and reproduction](docs/CATALOG.md) · [Performance and recovery evidence](docs/PHASE-3H-RESULTS.md) · [Security](docs/SECURITY.md) · [Test guide](docs/TESTING.md)
 
-- **3H.1 · `b8d1c6c`** adds three STRICT v4 tables in `crates/orbit-core/src/jobs/catalog.sql`. V1–v3 upgrades preserve earlier records and leave these tables empty. No historical backfill or path scans. Older binaries cannot open a v4 profile.
-- **3H.2 · `c2a2ade`** reuses the full BLAKE3 readback through `jobs/catalog.rs`. Scalar, grouped and recovered publications commit item success and catalog evidence together. Paths are volume-relative bytes. Existing item and job IDs retain attribution. Foreground one-shot commands, CLI and network catalog queries are outside this scope.
-- **3H.2 gate** · format, strict Clippy, release, 60 default and 5 opt-in Rust tests. The extended three-node, recovery and grouped publication labs passed. Three 1,000 × 1 KiB downloads per build showed median 5.054 → 5.170 s with unchanged commit and sync counts. No 10,000-file run this session.
+The destination records verified whole-file content, location and transfer evidence in the existing finish transaction. No extra file read, synchronization or per-file transaction is required on successful publication. Job transitions and terminal item events survive restarts and retries. The profile owner can query private historical evidence, including old grants. All catalog location, duplicate, lookup, integrity and statistics commands use current destination grants. A controller can reconnect to retrieve only its own still-authorized job events. No remote catalog or digest search is exposed.
 
-- **3H.3** adds SQLite v5 job snapshots and append-only event triggers, local history list/search/inspect and an authorized job-only controller timeline. Job and item outcomes survive retries. Legacy jobs retain a single observation and no invented content identity. See `jobs/history.sql`, `history.rs` and the extended three-node lab.
-- **3H.4** adds v6 views, scoped locate/inspect/lookup and physical alias-aware duplicate estimates. Verified current grants, empty and replaced files, renamed, disconnected, wrong and cloned slots. Live probes are metadata only. Full default suite, targeted attachment test and strict Clippy passed.
-- **3H.5** adds v7 explicit streaming rechecks and SQLite statistics. Cancellation discards the unfinished batch, changes preserve expected hashes, and offline checks retain preceding decisive evidence. All 68 default tests, strict Clippy and release build passed. Finish 3H.6 before tagging.
-- **3H.6** validates all nine release workloads against phase-3p and generated SQLite fixtures through one million records. V8 fixes object join order and page expansion. The full gate passed with 70 default and five opt-in Rust tests, all five process labs, 12 checkpoint restarts, formatting, Clippy, locked release and CLI walkthrough.
+- **Schema v8** migrates v1–v7 transactionally. Old prefix hashes are never promoted. Existing v4 evidence can preserve a known original destination volume even after share removal. Back up the database consistently with sidecars before upgrading. Old binaries reject newer profiles.
+- **Measured on M2 Pro** (16 GiB, macOS 27.0.1, Rust 1.101.0). A 10,000 × 1 KiB download took 49.094 → 50.574 seconds against `phase-3p` with unchanged commit and sync counts. The 256 MiB single-run difference fell to 0.3% across four alternating pairs. At one million generated items the SQLite file was 1,399,406,592 bytes. Digest lookup took 0.46 ms, the first 50 duplicate groups 0.64 ms, full statistics 3.55 seconds. Statistics and deep offsets remain scale-sensitive.
+- **Validation** covered 70 default and 5 opt-in Rust tests, strict Clippy, formatting, release, the generated catalog CLI lab, extended three-node lab, restart, grouped fault and checkpoint suites. All 32 requested scenario categories are mapped in the results. No generated databases, credentials or raw traces are tracked.
+- **Limits** apply to durable destination jobs. One-shot operations remain outside history. Matching digests and known offline locations do not establish backup protection. Rechecks are explicit. No automatic scanning, deduplication, cleanup or transfer skipping. Failed and cancelled staging files can retain space. Real drives, power loss, LAN, live Keychain and other platforms are unverified.
 
-## Final step
+## Resume at Phase 3C
 
-Commit the validated documentation and annotate phase-3h at the clean final commit. Keep the seven commits local.
-
-
-**Phase 3P complete for generated macOS sandbox storage and loopback.** [Results, methodology and replay bounds](docs/PHASE-3P-RESULTS.md) · [Operations](docs/TRANSFERS.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md)
-
-The same tiny-file workload took 5.997 s for 1,000 files against a fresh 45.537 s baseline. The 10,000-file run took 57.878 s against 487.83 s historically. File and directory sync plus publisher commits dominated the original small-file cost. Up to 32 fresh siblings share persistence boundaries, retaining individual verified stages and exclusive renames. The default remains 4 MiB. The larger 64 MiB interval reached 259 MiB/s local and 224 MiB/s remote on 128 MiB files, with up to 64 MiB replay in the controlled kill. Default download performance was essentially unchanged in an alternating comparison.
-
-**Phase 3C follows 3H.** Start with Linux builds and generated filesystem, restart and descriptor-limit tests. Then validate native Windows containment, file identity, handle lifetime, flush and exclusive rename. Treat NTFS, exFAT, network filesystems and power-loss behavior separately. Physical drives and personal data remain out of scope. Phase 3D retains the original [Impeccable brief](docs/DESIGN-BRIEF.md). The production frontend and daemon remain Phase 4. See the [roadmap](docs/ROADMAP.md).
+1. Begin from the local annotated `phase-3h` commit. Check `git status -sb` and `git show phase-3h`. Run the commands below on the baseline before porting. The seven Phase 3H commits and tag are local. Preserve the published `phase-3p` and earlier tags.
+2. Start with a native Linux build and generated filesystem tests. Exercise migration, descriptor limits, link rejection, stable bindings, exclusive publication, restart and checkpoint recovery. Record differences in timestamp precision, directory flush and identity handling.
+3. Validate native Windows containment, reparse points, Unicode and case behavior, handle lifetime, file IDs, locks, flush, no-replace and credentials. Require per-filesystem evidence before claiming NTFS, exFAT, network storage or power-loss behavior. Use generated fixtures only. Physical media require separate approval.
+4. Stop at the compatibility gate. Phase 3D keeps the [Impeccable brief](docs/DESIGN-BRIEF.md) unchanged. Daemon, local IPC and Flutter work remain in Phase 4. [Roadmap](docs/ROADMAP.md)
 
 ## What to run
 
@@ -28,16 +22,14 @@ The same tiny-file workload took 5.997 s for 1,000 files against a fresh 45.537 
 source scripts/env.sh
 ./scripts/check.sh
 cargo test --workspace --locked -- --ignored
+python3 -B scripts/catalog_lab.py
 python3 -B scripts/three_nodes.py --extended
 python3 -B scripts/recovery.py
 python3 -B scripts/batch_recovery.py
 python3 -B scripts/checkpoint_recovery.py
-python3 -B scripts/perf_suite.py --mode download --count 100 --repeat 3
 ```
 
-- Formatting, strict Clippy, release, 52 default and 5 opt-in Rust tests, all four process labs and release comparisons passed. The grouped lab also passed against a `phase-3` provider. Each of 12 checkpoint restarts resumed at the recorded offset. No orphaned transfer nodes remained.
-- The destination owns execution under one profile lease. Schema v4 preserves v3 jobs and prior grants. Review existing peer write grants before starting upgraded nodes. Starting the listener enables WAL. Only generated slots are supported. See [ADR 005](docs/decisions/005-transfers.md).
-- The host was an M2 Pro MacBook Pro, 16 GiB, macOS 27.0.1, Rust 1.101.0. Physical media, power cuts, real LAN, live Keychain and other platforms remain unverified. Failed and cancelled stages may retain disk space. There is no automatic source deletion or stage collection.
+For the mixed-version lab, the pinned Phase 3P build and full matrices, follow [the measurement procedure](docs/TESTING.md#reproduce-the-catalog-measurements). Never open an upgraded profile with an older binary.
 
 ## Git milestones
 
@@ -59,5 +51,12 @@ python3 -B scripts/perf_suite.py --mode download --count 100 --repeat 3
 | 3P.4 | `dfae4b3` | Segmented checkpoint options and sender-offset recovery tests |
 | 3P.5 | `155c337` | Live revocation, grouped fault injection, mixed-version and resource validation |
 | 3P | `phase-3p` | Measurements, regression record and Phase 3C handoff |
+| 3H.1 | `b8d1c6c` | Transactional v4 catalog and legacy preservation |
+| 3H.2 | `c2a2ade` | Whole-file digest reuse and atomic publication |
+| 3H.3 | `319dfee` | Persistent transfer history and authorized controller events |
+| 3H.4 | `e9c1675` | Location tracking and duplicate queries |
+| 3H.5 | `d631312` | Explicit integrity verification and statistics |
+| 3H.6 | `b81d1fd` | Scale and recovery gates, v8 query plans and CLI validation |
+| 3H | `phase-3h` | Final documentation, measurements and handoff |
 
-Phase 3P was published to GitHub on `origin/master` with the original annotated baseline tags preserved.
+The published baseline is `phase-3p` at `dccbad0`. This phase leaves the remote unchanged.

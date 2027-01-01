@@ -13,11 +13,48 @@ cargo build --locked --release --example storage_bench
 
 The check script runs format verification, strict workspace Clippy over all targets, workspace tests and a release build. The separate opt-in TLS tests bind 127.0.0.1 on an ephemeral port and use independent temporary catalogs in one process. They neither install trust roots nor persist credentials. All filesystem fixtures are generated inside temporary homes. Only the macOS mount table is read outside these fixtures for native enumeration.
 
-## Phase 3H.1–3H.2
+## Phase 3H
 
 Run `source scripts/env.sh`, then `cargo test --locked -p orbit-core --test catalog_migration` and `cargo test --locked -p orbit-core --lib jobs::`. The generated fixtures cover rollback, legacy data, full digest constraints, same-path replacement, replay, cancellation and a catalog failure after rename. Run `./scripts/check.sh` before using the release labs.
 
-`python3 -B scripts/batch_recovery.py` now checks the owner’s generated SQLite catalog read-only at each kill and after restart. Use Python with SQLite 3.37 or newer for STRICT tables. For mixed versions, pass `--phase3-binary PATH` to initialize B with its own v3 binary before upgrading it. Never open a v4 profile with an old binary. See [targeted results](PHASE-3H-RESULTS.md).
+`python3 -B scripts/batch_recovery.py` now checks the owner’s generated SQLite catalog read-only at each kill and after restart. Use Python with SQLite 3.37 or newer for STRICT tables. For mixed versions, pass `--phase3-binary PATH` to initialize B with its own v3 binary before upgrading it. Never open an upgraded profile with an old binary. See [release and scale results](PHASE-3H-RESULTS.md).
+
+Run the following from the checkout root. Use generated data and disposable HOME profiles only. The catalog lab checks concurrent history and statistics during a 300-file grouped publication, cancellation, pagination, device rename, denied lookups, duplicates and all three explicit verification selectors. The extended controller lab checks timeline access after disconnect, grant downgrade and lost completion. Group recovery compares successful file events with durable publications.
+
+```sh
+source scripts/env.sh
+./scripts/check.sh
+cargo test --workspace --locked -- --ignored
+python3 -B scripts/catalog_lab.py
+python3 -B scripts/three_nodes.py --extended
+python3 -B scripts/recovery.py
+python3 -B scripts/batch_recovery.py
+python3 -B scripts/checkpoint_recovery.py
+```
+
+### Reproduce the catalog measurements
+
+Use an idle Mac with several GiB free. Run each workload sequentially. A private directory under `.local` holds the archived source, release binary and traces. Keep those private and remove only that generated directory after review. Reports exclude credentials. The baseline creates its own disposable profiles and never opens candidate databases.
+
+```sh
+source scripts/env.sh
+mkdir -p .local
+work=$(mktemp -d "$PWD/.local/catalog.XXXXXXXX")
+mkdir "$work/base"
+git archive phase-3p | tar -x -C "$work/base"
+cargo build --release --locked --manifest-path "$work/base/Cargo.toml"
+cargo build --release --locked
+python3 -B scripts/batch_recovery.py --phase3-binary "$work/base/target/release/orbit"
+python3 -B scripts/catalog_transfers.py --binary "$work/base/target/release/orbit" --output "$work/before"
+python3 -B scripts/catalog_transfers.py --binary target/release/orbit --output "$work/after"
+cargo build --release --locked --example catalog_bench
+for n in 1000 10000 100000 1000000
+do
+  /usr/bin/time -l target/release/examples/catalog_bench "$n" >"$work/$n.json" 2>"$work/$n.time"
+done
+```
+
+The matrix accepts repeated `--case` and `--repeat N`. Use a new output directory per invocation. To check the two variable workloads, run `--case local64 --case download256 --repeat 1` for each binary in alternating order across four pairs. The synthetic benchmark accepts only the four listed sizes. It uses a fresh temporary profile per process, an actual migrated schema, bounded metadata insertion, SQLite `dbstat` and representative query plans. Its synthetic paths and checksums describe no user files. First-page, deep-page and aggregate queries run against the public Rust API. `/usr/bin/time -l` supplies process high-water RSS in bytes on macOS.
 
 ## Phase 3P
 

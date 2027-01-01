@@ -11,7 +11,7 @@
 | 3.5 | Incremental directories, explicit conflicts, partial success and failed-item retry. |
 | 3.6 | [Failure injection, bounded release measurements and operational limits](PHASE-3-RESULTS.md). The Phase 3 gate covers the macOS sandbox and loopback. |
 | 3P | [Profiling, small-file groups, bounded streaming and checkpoint replay](PHASE-3P-RESULTS.md). Validated on generated macOS loopback workloads. Keep the 4 MiB default pending cross-platform evidence. |
-| 3H | [Catalog and transfer intelligence](CATALOG.md). Schema and digest reuse are complete through 3H.2. Resume with persistent transfer history before location queries, integrity verification and scale validation. |
+| 3H | [Catalog and transfer intelligence](CATALOG.md). Complete for generated sandbox storage. Includes destination history, scoped location and duplicate queries, explicit integrity checks, statistics and [validation through one million records](PHASE-3H-RESULTS.md). |
 | 3C | Cross-platform compatibility validation. Start with Linux build and generated fixture tests. Validate Windows name/reparse handling, native credentials, storage identity, sync, locking, no-replace behavior and restart on each target. Keep physical storage testing separately authorized. |
 | 3D | Impeccable project context, brand and logo directions, three rendered desktop and mobile concepts, critique and user selection. Establish DESIGN.md and Flutter tokens. Follow the [design brief](DESIGN-BRIEF.md). |
 | 4 | Independent desktop daemon, authenticated local IPC, production desktop Flutter application, mount events and native adapters. Validate job survival after UI closure. |

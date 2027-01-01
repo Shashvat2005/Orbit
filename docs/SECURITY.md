@@ -28,7 +28,11 @@
 
 ## Catalog privacy
 
-The v4 destination profile stores full content digests, volume-relative path bytes, modification times and transfer associations. Protect the private catalog and its sidecars. These observations grant no filesystem or remote access. No catalog queries, peer-wide hash checks or replication were added. Publication errors report a generic pending result without names or digests. Historical volume and device IDs can outlive authorization. Future views must check current permissions independently.
+The local profile owner can read private historical evidence, including paths, controller fingerprints, old share IDs, full digests and device relationships that may outlive a grant. Protect the database, sidecars, backups, terminal output and JSON. They are sensitive local metadata. A local history command is an owner operation. Never forward its output as a peer response.
+
+Catalog queries restrict publication rows to current local destination share and volume bindings. Scope predicates apply before aggregate counts. A digest, item UUID or path grants no access. Lookup of a selected file and explicit verification use the existing no-follow directory descriptors and single-link regular-file checks. The verifier reopens from a fresh authorized root after reading, then checks the latest publication and grant inside the writer. A removed grant cannot make a superseded publication current.
+
+Remote controllers get only their own authorized job timeline, after checking the authenticated actor, pairing epoch, permissions and grant revisions. This response omits global event sequences, item IDs, filenames, content and location details. The protocol exposes no global history search, stats, verification or hash lookup. Destination publication failures retain a generic pending error. There is no automatic file discovery, catalog replication, telemetry, deletion or duplicate-based transfer bypass.
 
 ## Recovery
 

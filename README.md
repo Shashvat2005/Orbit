@@ -1,6 +1,6 @@
 # Orbit
 
-Orbit is a local-first personal storage network in development. Phase 3P supports **persistent, verified copies between generated sandbox shares** on macOS. Keep personal data and physical drives out of this prototype. A foreground node can serve authorized profiles on loopback or an explicitly selected private IPv4 address. No background service is installed.
+Orbit is a local-first personal storage network in development. Phase 3H supports **persistent, verified copies between generated sandbox shares** on macOS. Keep personal data and physical drives out of this prototype. A foreground node can serve authorized profiles on loopback or an explicitly selected private IPv4 address. No background service is installed.
 
 Start with the [two-node walkthrough](docs/TWO-NODES.md). It creates disposable profiles, pairs them, verifies a download, revokes trust and cleans up. No Keychain or LAN access is needed.
 
@@ -21,11 +21,15 @@ Commands create a private `$HOME/.orbit-dev` catalog on the Mac's data filesyste
 
 ## Profiles and credentials
 
-Without a profile the original catalog stays in place. Add `--profile NAME` to isolate a new catalog. Opening a catalog upgrades v1–v3 to v4 and retains existing identities, shares, pairing records, grants and transfer jobs. Earlier binaries reject v4. The migration creates empty [content catalog tables](docs/CATALOG.md) without scanning old destinations. Starting a node enables SQLite WAL for its profile. Review any prior peer write grants before starting it. Those grants now authorize incoming copy jobs. Preserve a consistent backup before upgrading a valued development catalog.
+Without a profile the original catalog stays in place. Add `--profile NAME` to isolate a new catalog. Opening a catalog upgrades v1–v7 to v8 and retains existing identities, shares, pairing records, grants and transfer jobs. Earlier binaries reject v8. Old jobs retain their recorded outcome. Migration never infers a full digest from a checkpoint or scans old destinations. Starting a node enables SQLite WAL for its profile. Review any prior peer write grants before starting it. Those grants now authorize incoming copy jobs. Preserve a consistent backup before upgrading a valued development catalog.
 
 Creating real credentials requires explicit `device init --keychain` on macOS. `--test-store` selects disposable plaintext files only under an isolated temporary home. Never use those test keys for valuable data. See [identity and pairing](docs/decisions/004-identity.md).
 
-Phase 3H.1–3H.2 record destination-side publication evidence for newly completed durable files. Existing one-shot commands are unchanged. Catalog queries and history commands are still pending. See the [scoped validation results](docs/PHASE-3H-RESULTS.md).
+## Explore the destination catalog
+
+Run `orbit history list`, `orbit history inspect JOB` or `orbit history search --extension jpg` on the destination profile. Use `orbit catalog stats` for a summary, `orbit catalog duplicates` for logical estimates and `orbit catalog locate DIGEST --live` for metadata probes. Only `orbit catalog verify LOCATION` explicitly rechecks the bytes at a known location. An authorized controller can reconnect with `orbit remote PEER ADDRESS transfers events JOB`.
+
+The catalog covers durable publications known to this profile. Offline and stale observations can remain visible. Matching hashes alone establish neither provenance nor backup safety. See the [disposable walkthrough and semantics](docs/CATALOG.md) and [measured results](docs/PHASE-3H-RESULTS.md).
 
 ## Try persistent transfers
 
