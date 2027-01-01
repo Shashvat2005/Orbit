@@ -1,6 +1,6 @@
 # Orbit
 
-Orbit is a local-first personal storage network in development. Phase 3 supports **persistent, verified copies between generated sandbox shares** on macOS. Keep personal data and physical drives out of this prototype. A foreground node can serve authorized profiles on loopback or an explicitly selected private IPv4 address. No background service is installed.
+Orbit is a local-first personal storage network in development. Phase 3P supports **persistent, verified copies between generated sandbox shares** on macOS. Keep personal data and physical drives out of this prototype. A foreground node can serve authorized profiles on loopback or an explicitly selected private IPv4 address. No background service is installed.
 
 Start with the [two-node walkthrough](docs/TWO-NODES.md). It creates disposable profiles, pairs them, verifies a download, revokes trust and cleans up. No Keychain or LAN access is needed.
 
@@ -36,7 +36,9 @@ python3 -B scripts/recovery.py
 
 The first script creates three independent loopback nodes, pairs and grants them, starts a B-to-C copy from A, kills A and checks the completed bytes after reconnecting. The second exercises local pause, volume substitution, corruption and cancellation. Both clean up disposable homes.
 
-`orbit transfers submit FROM_SHARE FROM_PATH TO_SHARE TO_PATH` queues a copy on the destination. Its `node start` process executes it and recovers pending jobs after restart. Use `transfers inspect ID`, `watch ID`, `pause ID`, `resume ID`, `retry ID` and `cancel ID` at the owner. A successful submit confirms queue acceptance. Check completion separately. See [transfer commands and recovery](docs/TRANSFERS.md) and [release measurements](docs/PHASE-3-RESULTS.md).
+`orbit transfers submit FROM_SHARE FROM_PATH TO_SHARE TO_PATH` queues a copy on the destination. Its `node start` process executes it and recovers pending jobs after restart. Use `transfers inspect ID`, `watch ID`, `pause ID`, `resume ID`, `retry ID` and `cancel ID` at the owner. A successful submit confirms queue acceptance. Check completion separately. See [transfer commands and recovery](docs/TRANSFERS.md) and [Phase 3P measurements](docs/PHASE-3P-RESULTS.md).
+
+Phase 3P completed a generated 10,000-file download in 57.88 s on one M2 Pro Mac, down from 487.83 s in Phase 3. Small sibling files share transactions and directory syncs. Each file still has its own verified private stage and exclusive rename. The default checkpoint stays at 4 MiB. Larger overrides trade replay for throughput. [Run the benchmarks and crash tests](docs/TESTING.md#phase-3p).
 
 ## Try a one-shot local copy
 

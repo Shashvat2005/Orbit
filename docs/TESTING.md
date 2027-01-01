@@ -13,6 +13,22 @@ cargo build --locked --release --example storage_bench
 
 The check script runs format verification, strict workspace Clippy over all targets, workspace tests and a release build. The separate opt-in TLS tests bind 127.0.0.1 on an ephemeral port and use independent temporary catalogs in one process. They neither install trust roots nor persist credentials. All filesystem fixtures are generated inside temporary homes. Only the macOS mount table is read outside these fixtures for native enumeration.
 
+## Phase 3P
+
+Run the check script and opt-in Rust tests above. Use the following release labs in order. Every node uses a generated temporary HOME and test credentials. The grouped publication and checkpoint labs deliberately kill their own children. For mixed-version validation, optionally add `--phase3-binary PATH` to the batch lab using a trusted release binary built at `phase-3`.
+
+```sh
+python3 -B scripts/three_nodes.py --extended
+python3 -B scripts/recovery.py
+python3 -B scripts/batch_recovery.py
+python3 -B scripts/checkpoint_recovery.py
+python3 -B scripts/perf_suite.py --mode download --count 100 --repeat 3
+```
+
+The last command emits JSON Lines. `sample.wall_seconds` includes submission and polling. For a successfully profiled job, `sample.profile[0].elapsed_us` covers the engine from claim through settlement. Per-thread spans exclude nested time. Provider reports from the final `profile` record overlap receiver waits. Report network peers independently. Use `--fds` for sampled descriptor counts with `lsof` and `--idle` for a three-second idle observation. `--binary PATH` selects a release build. The script caps combined live file payload at 3 GiB and checks free space. The staging file becomes the result by rename. The historical benchmark checks for 10 GiB free separately.
+
+[Phase 3P measurements](PHASE-3P-RESULTS.md) include the worker, buffer and interval sweeps, replay bounds, before-and-after builds and exact workload commands. Keep raw traces and test credentials out of Git. Run the long workloads separately from CPU- or disk-intensive tests.
+
 ## Phase 3 · macOS sandbox and loopback
 
 Run the gate above, then these release labs. The automation uses system Python 3, a private temporary HOME, generated slots and the disposable credential adapter. The latency instrumentation requires the test store. The normal Rust test suite never starts a listener.

@@ -25,9 +25,13 @@ Every desktop can eventually host selected storage, browse authorized peers, ini
 The [transfer decision](decisions/005-transfers.md) assigns the destination process exclusive execution. SQLite is the durable control plane. One-shot CLI commands change the queue or observe it. The CLI never carries data for a remote job. See [commands, roles and failure handling](TRANSFERS.md).
 
 - `jobs/mod.rs` authenticates the caller, validates shares and records an immutable request plus mutable controls. Transactional triggers update per-job progress from item changes.
-- `jobs/scheduler.rs` runs the bounded worker pool under the listener lease. Each worker has a separate connection. It claims one eligible job inside a writer transaction and releases the lock before I/O.
+- `jobs/scheduler.rs` runs the bounded worker pool under the listener lease. Each worker has a separate connection. It claims one eligible job inside a writer transaction. The worker releases that lock before streaming. Short preparation and publication transactions also protect filesystem operations.
 - `jobs/origin.rs` handles source descriptors, directory pages and verified ranges. The executor uses the same file path through the state machine for local and remote sources. A remote source uses a pinned, reusable Rustls session with direct grants.
 - `jobs/stream.rs` binds each private stage to an inode, checks capacity, validates checkpoints and performs no-replace publication. File and directory sync boundaries are independent of the SQLite journal.
+- `jobs/group.rs` groups 2–32 new, unthrottled sibling files up to 64 KiB each, with a total cap of the smaller of 1 MiB and the selected checkpoint. One ordered session sends individual frames and digests. Up to eight scoped verification workers divided across 1–4 configured job lanes sync and reread independent files. No shared database handles enter those threads. Three transactions register stages, record verified intents, then finish after exclusive renames and both directory syncs. The existing item state machine handles recovery.
+- `jobs/profile.rs` collects optional, exclusive worker and provider timings only in disposable profiles. [The results](PHASE-3P-RESULTS.md) describe the comparison and sampling limits.
+
+The `small_files` greeting capability is additive. Either side can still use Phase 3 ranges. The client rotates a session at sequence 250, age 90 s or 5 s since use. It keeps no cross-job socket pool. Ordinary streaming uses 256 KiB I/O buffers, 64 KiB protocol frames and at most four sequential 16 MiB ranges in one checkpoint. Only the digests and range boundaries accumulate. A larger logical interval never allocates a matching payload buffer. No schema change was needed.
 
 ## Deployment boundary
 
