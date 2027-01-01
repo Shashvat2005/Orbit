@@ -502,6 +502,13 @@ impl Engine {
                 if !bytes.is_empty() {
                     profile::time("frame_write", || wire::frame(&mut *tls, bytes, FRAME))?;
                     sent += *size as i64;
+                    if self.test_store
+                        && digests.is_empty()
+                        && std::env::var("ORBIT_TEST_BATCH_HOLD").as_deref() == Ok("sending")
+                    {
+                        eprintln!("ORBIT_HOLD sending");
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
                 }
                 digests.push(digest.to_hex().to_string());
             }

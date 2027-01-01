@@ -266,7 +266,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quick", action="store_true", help="smaller smoke measurements")
     parser.add_argument("--many", action="store_true", help="also measure 10,000 small files")
-    parser.add_argument("--many-only",action="store_true",help="measure only the 10,000-file directory")
+    tiny = parser.add_mutually_exclusive_group()
+    tiny.add_argument("--many-only", action="store_true", help="measure only the 10,000-file directory")
+    tiny.add_argument("--tiny-count", type=int, choices=(100, 1000, 10000), nargs="+",
+                      help="run only the named historical tiny-file workloads")
     args = parser.parse_args()
     if not BINARY.is_file():
         parser.error(f"release binary missing: {BINARY}")
@@ -291,8 +294,9 @@ def main():
         lab.route("c", "a", "a")
         roots = {p: lab.files(p, p) for p in "abc"}
         local_root = lab.files("c", "local")
-        if args.many_only:
-            small_files(lab,roots,shares,10000)
+        if args.many_only or args.tiny_count:
+            for count in args.tiny_count or [10000]:
+                small_files(lab, roots, shares, count)
             return
         if not args.quick:
             baseline = {p: usage(proc.pid) for p,proc in lab.nodes.items()}

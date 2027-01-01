@@ -228,6 +228,7 @@ impl Run<'_> {
         profile::time("dir_sync", || parent.sync_all())
             .and_then(|()| profile::time("dir_sync", || self.e.staging.sync_all()))
             .map_err(|_| Error::Published)?;
+        self.hold_group("synced");
         for file in files {
             tx.prepare_cached(
                 "UPDATE transfer_items SET state='completed',updated=unixepoch() WHERE id=?",

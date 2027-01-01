@@ -10,12 +10,13 @@ import time
 import uuid
 
 from three_nodes import Lab
+from perf_suite import count_fds
 
 
 COUNT = 70
 SIZE = 1024
 TOTAL = COUNT * SIZE
-BOUNDARIES = ("prepared", "intent", "renamed")
+BOUNDARIES = ("prepared", "intent", "renamed", "synced")
 
 
 def payload(index: int) -> bytes:
@@ -60,6 +61,7 @@ def held_transfer(lab: Lab, shares: dict[str, str], slot: str, dest_name: str,
     proc = lab.nodes["c"]
     if proc.stderr is None:
         raise RuntimeError("C node has no stderr pipe")
+    before = count_fds(proc.pid) if boundary == "prepared" else None
     jobid, _ = lab.submit_direct("a", "c", shares["b"], source_path or slot,
                                  shares["c"], dest_name, source="b")
     deadline = time.monotonic() + 15
@@ -73,6 +75,11 @@ def held_transfer(lab: Lab, shares: dict[str, str], slot: str, dest_name: str,
             break
         if proc.poll() is not None:
             raise RuntimeError(f"C exited before hold marker: {marker!r}")
+    if before is not None:
+        held = count_fds(proc.pid)
+        # One slot per stage, plus session and transient catalog handles.
+        if held is not None and held > before + 32 + 12:
+            raise AssertionError(f"unbounded descriptor growth {before} -> {held}")
     return jobid
 
 
@@ -83,7 +90,7 @@ def complete_kill_case(lab, shares, slot, files, boundary):
     lab.start("c")
     lab.route("c", "b", "b")
     done = assert_complete(lab, jobid, lab.files("c", "c") / name, files)
-    if done.get("attempts",0)<2:
+    if done.get("attempts", 0) < 2:
         raise AssertionError("owner did not recover the interrupted job")
     if done.get("verified") != TOTAL:
         raise AssertionError("verified-byte count was not durable after restart")
@@ -107,15 +114,15 @@ def prepared_controls(lab, shares, slot, files):
     assert_complete(lab, jobid, lab.files("c", "c") / "pause-after-restart", files)
 
     # Pause and cancel while scoped verification workers are active.
-    for action,terminal in (("pause","paused"),("cancel","cancelled")):
-        name=f"active-{action}"
-        jobid=held_transfer(lab,shares,slot,name,"verifying")
-        control(lab,jobid,action)
-        lab.wait("c",jobid,terminal,timeout=10)
-        if tree(lab.files("c","c") / name):
+    for action, terminal in (("pause", "paused"), ("cancel", "cancelled")):
+        name = f"active-{action}"
+        jobid = held_transfer(lab, shares, slot, name, "verifying")
+        control(lab, jobid, action)
+        lab.wait("c", jobid, terminal, timeout=10)
+        if tree(lab.files("c", "c") / name):
             raise AssertionError("group was published after an accepted control")
-        if action=="pause":
-            control(lab,jobid,"cancel")
+        if action == "pause":
+            control(lab, jobid, "cancel")
     # A separately recovered paused group can be cancelled without publication.
     jobid = held_transfer(lab, shares, slot, "cancel-after-restart", "prepared")
     control(lab, jobid, "pause", "--request-id", str(uuid.uuid4()))
@@ -135,9 +142,10 @@ def partial_edges(lab, shares, slot):
         name = f"partial-{kind}"
         jobid = held_transfer(lab, shares, slot, name, "intent")
         dest = lab.files("c", "c") / name
-        publishing = [row for row in lab.run("c","transfers","items",jobid) if row["state"]=="publishing"]
+        publishing = [row for row in lab.run("c", "transfers", "items", jobid)
+                      if row["state"] == "publishing"]
         name = Path(publishing[-1]["from"]).name
-        source = lab.files("b","b") / slot / name
+        source = lab.files("b", "b") / slot / name
         saved = source.read_bytes()
         if kind == "source-mutation":
             source.write_bytes(b"M" * SIZE)
@@ -150,7 +158,7 @@ def partial_edges(lab, shares, slot):
             if (dest / name).exists():
                 raise AssertionError("mutated source was published")
             source.write_bytes(saved)
-        elif (dest/name).read_bytes() != b"keep-existing-target":
+        elif (dest / name).read_bytes() != b"keep-existing-target":
             raise AssertionError("concurrent target was replaced")
 
 
@@ -176,7 +184,49 @@ def authorization_edges(lab, shares, slot):
         raise AssertionError("revoked source read grant allowed publication")
 
 
-def run(binary: Path):
+def revoke_between_frames(lab, shares, slot):
+    lab.stop("b")
+    lab.env["ORBIT_TEST_BATCH_HOLD"] = "sending"
+    proc = lab.start("b")
+    lab.env.pop("ORBIT_TEST_BATCH_HOLD")
+    lab.route("c", "b", "b")
+    sent = lab.run("b", "transfers", "traffic")["sent"]
+    jobid, _ = lab.submit_direct("a", "c", shares["b"], slot,
+                                 shares["c"], "interrupted-read", source="b")
+    ready, _, _ = select.select([proc.stderr], [], [], 15)
+    if not ready or proc.stderr.readline().strip() != "ORBIT_HOLD sending":
+        raise AssertionError("source did not stop after the first frame")
+    # Remove A's additional grant while C's authenticated stream is still live.
+    lab.run("b", "shares", "ungrant", shares["b"], lab.fp["a"])
+    lab.wait("c", jobid, "waiting_authorization", timeout=15)
+    if lab.run("b", "transfers", "traffic")["sent"] != sent + SIZE:
+        raise AssertionError("source continued past the first frame")
+    if tree(lab.files("c", "c") / "interrupted-read"):
+        raise AssertionError("published a revoked group")
+    lab.run("b", "shares", "grant", shares["b"], lab.fp["a"])
+    lab.stop("b")
+    lab.start("b")
+    lab.route("c", "b", "b")
+
+
+def old_provider(lab, shares, slot, expected, binary):
+    lab.stop("b")
+    current = lab.binary
+    lab.binary = binary.resolve()
+    try:
+        lab.start("b")
+    finally:
+        lab.binary = current
+    lab.route("c", "b", "b")
+    jobid, _ = lab.submit_direct("a", "c", shares["b"], slot, shares["c"],
+                                 "compat", source="b")
+    assert_complete(lab, jobid, lab.files("c", "c") / "compat", expected)
+    lab.stop("b")
+    lab.start("b")
+    lab.route("c", "b", "b")
+
+
+def run(binary: Path, phase3: Path | None):
     with Lab(binary) as lab:
         for profile in "abc":
             lab.init(profile)
@@ -189,6 +239,9 @@ def run(binary: Path):
         lab.route("c", "b", "b")
         files = make_source(lab, "batch-source")
 
+        if phase3:
+            old_provider(lab, shares, "batch-source", files, phase3)
+        revoke_between_frames(lab, shares, "batch-source")
         # C must be fresh for each marker so exactly one transfer is held.
         for boundary in BOUNDARIES:
             complete_kill_case(lab, shares, "batch-source", files, boundary)
@@ -200,6 +253,7 @@ def run(binary: Path):
             raise AssertionError("source fixture changed or lost files")
         print(json.dumps({"batch_recovery": "passed", "files": COUNT,
                           "bytes": TOTAL, "boundaries": list(BOUNDARIES),
+                          "between_frames": True, "legacy_provider": bool(phase3),
                           "source_intact": True}, separators=(",", ":")))
 
 
@@ -207,10 +261,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path,
                         default=Path(__file__).resolve().parents[1] / "target/release/orbit")
+    parser.add_argument("--phase3-binary", type=Path,
+                        help="also exercise fallback against the unmodified Phase 3 provider")
     args = parser.parse_args()
     if not args.binary.is_file():
         parser.error(f"binary not found: {args.binary}")
-    run(args.binary)
+    run(args.binary, args.phase3_binary)
 
 
 if __name__ == "__main__":

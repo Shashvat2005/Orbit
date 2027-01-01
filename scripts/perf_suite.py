@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Bounded release comparison runs for Orbit transfer paths (JSON Lines)."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +12,7 @@ import time
 import uuid
 
 from three_nodes import Lab
-from bench_transfers import Sampler, fixture as write_fixture
+from bench_transfers import Sampler, fixture as write_fixture, usage, compare
 
 MIB = 1024 * 1024
 LIMIT = 3 * 1024**3
@@ -25,22 +24,6 @@ def emit(**value):
     print(json.dumps(value, separators=(",", ":")), flush=True)
 
 
-def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(MIB), b""):
-            h.update(block)
-    return h.digest()
-
-
-def verify(source, dest):
-    if source.is_file():
-        return dest.is_file() and digest(source) == digest(dest)
-    left = sorted(p.relative_to(source) for p in source.rglob("*") if p.is_file())
-    right = sorted(p.relative_to(dest) for p in dest.rglob("*") if p.is_file()) if dest.is_dir() else []
-    return left == right and all(digest(source / p) == digest(dest / p) for p in left)
-
-
 def profile_reader(proc, rows, node):
     def read():
         try:
@@ -50,12 +33,13 @@ def profile_reader(proc, rows, node):
                     try:
                         row = json.loads(line[len(prefix):])
                         row["record_type"] = prefix.strip()
-                        row["node"]=node
+                        row["node"] = node
                         rows.append(row)
                     except json.JSONDecodeError:
                         pass
         except (OSError, ValueError):
             pass
+
     thread = threading.Thread(target=read, daemon=True)
     thread.start()
     return thread
@@ -84,17 +68,6 @@ def fixture(root, count, size, shape):
                 n -= len(part)
 
 
-def usage(pid):
-    try:
-        fields = subprocess.check_output(["ps", "-p", str(pid), "-o", "rss=", "-o", "time="],
-                                         text=True, stderr=subprocess.DEVNULL).split()
-        clock = fields[1].split(":")
-        cpu = sum(float(v) * 60**i for i, v in enumerate(reversed(clock)))
-        return int(fields[0]) * 1024, cpu
-    except (subprocess.CalledProcessError, ValueError, IndexError):
-        return None
-
-
 def copy_native(source, destination):
     start = time.monotonic()
     if source.is_dir():
@@ -119,9 +92,10 @@ def copy_native(source, destination):
 
 def count_fds(pid):
     try:
-        out = subprocess.check_output(["lsof","-nP","-a","-p",str(pid),"-Ff"],timeout=3,text=True,stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(["lsof", "-nP", "-a", "-p", str(pid), "-Ff"],
+                                      timeout=3, text=True, stderr=subprocess.DEVNULL)
         return sum(line.startswith("f") and line[1:].isdigit() for line in out.splitlines())
-    except (subprocess.SubprocessError,OSError):
+    except (subprocess.SubprocessError, OSError):
         return None
 
 
@@ -136,6 +110,7 @@ def main():
     parser.add_argument("--checkpoint-kib", type=int, default=4096)
     parser.add_argument("--buffer-kib", type=int, choices=(64, 128, 256, 512, 1024))
     parser.add_argument("--fds", action="store_true", help="also sample open descriptors on C with lsof")
+    parser.add_argument("--idle", action="store_true", help="also sample idle nodes for three seconds")
     args = parser.parse_args()
     if args.count == 1 and args.shape != "flat":
         parser.error("single-file samples require --shape flat")
@@ -176,10 +151,18 @@ def main():
         lab.run("c", "shares", "grant", shares["c"], lab.fp["a"], "--write")
         lab.route("c", "b", "b")
         lab.route("c", "a", "a")
+        if args.idle:
+            start = time.monotonic()
+            before = {p: usage(lab.nodes[p].pid) for p in "abc"}
+            time.sleep(3)
+            for p in "abc":
+                rss, cpu = usage(lab.nodes[p].pid)
+                emit(kind="idle", node=p, rss_bytes=rss,
+                     cpu_percent_one_core=100 * (cpu - before[p][1]) / (time.monotonic() - start))
         profile_rows, readers = [], {}
         for p in "abc":
             proc = lab.nodes[p]
-            readers[p] = profile_reader(proc, profile_rows,p)
+            readers[p] = profile_reader(proc, profile_rows, p)
         roots = {p: lab.files(p, p) for p in "abc"}
         source_root = roots["b"] if args.mode in ("download", "direct", "oneshot") else lab.files("c", "local")
         if args.mode == "upload":
@@ -187,7 +170,7 @@ def main():
         for iteration in range(args.repeat):
             src = source_root / f"fixture-{iteration}"
             if args.count == 1:
-                write_fixture(src,total)
+                write_fixture(src, total)
             else:
                 fixture(src, args.count, args.size_kib * 1024, args.shape)
             dest_root = roots["c"]
@@ -226,7 +209,7 @@ def main():
                         if args.fds and status.get("state") == "running" and shutil.which("lsof"):
                             current = count_fds(lab.nodes["c"].pid)
                             if current is not None:
-                                fd_sample=max(fd_sample or 0,current)
+                                fd_sample = max(fd_sample or 0, current)
                         if status.get("state") in TERMINAL:
                             break
                         if time.monotonic() > deadline:
@@ -235,9 +218,9 @@ def main():
                     elapsed = time.monotonic() - start
                     if status.get("state") != "completed":
                         raise RuntimeError(f"transfer ended {status.get('state')}: {status.get('reason')}")
-            if job and status.get("verified")!=total:
+            if job and status.get("verified") != total:
                 raise AssertionError("incorrect verified byte count")
-            valid = verify(src, dest)
+            valid = compare(src, dest)
             if not valid:
                 raise AssertionError("destination content mismatch")
             after = {p: usage(lab.nodes[p].pid) for p in "abc"}
@@ -253,10 +236,11 @@ def main():
                       "limits": {"profile_output_available": bool(profile_rows), "native_is_reference_only": args.mode == "native"}}
             samples.append(sample)
             emit(**sample)
-            if src.is_dir(): shutil.rmtree(src)
-            else: src.unlink()
-            if dest.is_dir(): shutil.rmtree(dest)
-            elif dest.exists(): dest.unlink()
+            for path in (src, dest):
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
         times = [s["wall_seconds"] for s in samples]
         ordered = sorted(times)
         for p in "abc":
